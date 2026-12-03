@@ -39,6 +39,14 @@ fn start(app: State<App>, preset: Preset) -> Cmd<()> {
     Ok(())
 }
 
+/// Assign unused virtual cables to empty virtual strips and buses. Returns [preset, filled].
+#[tauri::command]
+fn auto_assign_cables(mut preset: Preset) -> Cmd<(Preset, usize)> {
+    let cables = potato_io::find_cables(&list_devices().map_err(err)?);
+    let filled = potato_io::auto_assign(&mut preset, &cables);
+    Ok((preset, filled))
+}
+
 /// Fill in defaults for a partial or older preset (serde defaults are the single source).
 #[tauri::command]
 fn normalize(preset: Preset) -> Preset {
@@ -70,7 +78,13 @@ fn main() {
             engine: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
-            devices, set_graph, start, stop, meters, normalize
+            devices,
+            set_graph,
+            start,
+            stop,
+            meters,
+            normalize,
+            auto_assign_cables
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenPotato");

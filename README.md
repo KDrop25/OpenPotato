@@ -20,8 +20,9 @@ must use the same sample rate.
 
 ## Virtual cables
 
-OpenPotato does not install a virtual audio device yet. Use VB-Cable (or similar) for
-a virtual microphone or speaker, and select it as an input or output in the UI.
+OpenPotato does not install a virtual audio device yet. Use VB-Cable (Windows), BlackHole
+(macOS) or similar, then press **Auto-assign virtual cables** in the UI (or run
+`potato-cli cables`). See `docs/virtual-devices.md`, including why our own drivers are blocked.
 
 ## Clean room
 

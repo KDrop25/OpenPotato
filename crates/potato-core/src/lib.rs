@@ -9,6 +9,9 @@ pub use dsp::{Band, BandKind, Comp, Eq, Gate, Limiter, Processor};
 pub const STRIPS: usize = 8;
 /// 5 hardware + 3 virtual outputs.
 pub const BUSES: usize = 8;
+/// Strips `HW_STRIPS..STRIPS` and buses `HW_BUSES..BUSES` are the virtual ones (In 6-8, B1-B3).
+pub const HW_STRIPS: usize = 5;
+pub const HW_BUSES: usize = 5;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]

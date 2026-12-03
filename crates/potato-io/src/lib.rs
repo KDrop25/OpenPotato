@@ -1,15 +1,18 @@
 //! Host audio engine: cpal streams and VBAN streams <-> ring buffers <-> mixer thread.
-//! Ceilings (see docs/DESIGN.md): all devices must share one sample rate (no SRC),
-//! f32 device formats only, mono capture (channel 0), mono fan-out on output,
-//! no drift compensation (input overrun drops samples, output underrun plays silence).
+//! Clocking: the first output device (else the first input) is the master and sets the
+//! session rate. Every other device runs at its own rate through an adaptive resampler that
+//! also tracks clock drift (resample.rs). Ceilings (see docs/DESIGN.md): f32 device formats
+//! only, mono capture (channel 0), mono fan-out on output.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use potato_core::{peak, Graph, Preset, Processor, BUSES, HW_BUSES, HW_STRIPS, STRIPS};
 
 mod loopback;
 mod net;
+mod resample;
 pub use loopback::{loopback_test, LoopbackReport};
 use net::{new_stat, RxStream, Stat, TxStream};
 pub use net::{scan, Heard, NetStat};
+use resample::Resampler;
 use ringbuf::{traits::*, HeapCons, HeapProd, HeapRb};
 use serde::Serialize;
 use std::{
@@ -209,8 +212,8 @@ fn find(mut devs: impl Iterator<Item = cpal::Device>, name: &str) -> Res<cpal::D
         .ok_or_else(|| format!("no such device: {name}").into())
 }
 
-/// Accept only f32 configs at one shared rate; returns the stream config.
-fn f32_config(sc: cpal::SupportedStreamConfig, rate: &mut Option<u32>) -> Res<cpal::StreamConfig> {
+/// Accept only f32 configs; returns the stream config.
+fn f32_config(sc: cpal::SupportedStreamConfig) -> Res<cpal::StreamConfig> {
     if sc.sample_format() != cpal::SampleFormat::F32 {
         return Err(format!(
             "device format {:?} unsupported (need F32)",
@@ -218,19 +221,12 @@ fn f32_config(sc: cpal::SupportedStreamConfig, rate: &mut Option<u32>) -> Res<cp
         )
         .into());
     }
-    let cfg: cpal::StreamConfig = sc.into();
-    match *rate {
-        None => *rate = Some(cfg.sample_rate),
-        Some(r) if r != cfg.sample_rate => {
-            return Err(format!(
-                "sample rate mismatch: {r} Hz vs {} Hz (no resampling yet)",
-                cfg.sample_rate
-            )
-            .into());
-        }
-        _ => {}
-    }
-    Ok(cfg)
+    Ok(sc.into())
+}
+
+/// Fill a resampled input ring is held at: 20 ms, enough to always hold a mixer block.
+fn in_target(rate: u32) -> usize {
+    (rate as usize * 20 / 1000).max(2 * BLOCK)
 }
 
 /// A running session. Dropping it stops the mixer, the VBAN receivers and all device streams.
@@ -247,26 +243,57 @@ impl Engine {
     pub fn start(shared: Arc<Shared>, preset: &Preset) -> Res<Engine> {
         let host = cpal::default_host();
         let running = Arc::new(AtomicBool::new(true));
-        let mut rate: Option<u32> = None;
         let mut streams = Vec::new();
         let mut threads = Vec::new();
         let waker: Waker = Arc::new(OnceLock::new());
         let mut ins: [Option<HeapCons<f32>>; STRIPS] = array::from_fn(|_| None);
         let mut outs: [Option<HeapProd<f32>>; BUSES] = array::from_fn(|_| None);
 
+        // Open every device first: the master (first output, else first input) sets the rate.
+        let mut in_devs = Vec::new();
         for (i, name) in preset.inputs.iter().enumerate() {
             let Some(name) = name else { continue };
             let dev = find(host.input_devices()?, name)?;
-            let cfg = f32_config(dev.default_input_config()?, &mut rate)?;
+            let cfg = f32_config(dev.default_input_config()?)?;
+            in_devs.push((i, dev, cfg));
+        }
+        let mut out_devs = Vec::new();
+        for (b, name) in preset.outputs.iter().enumerate() {
+            let Some(name) = name else { continue };
+            let dev = find(host.output_devices()?, name)?;
+            let cfg = f32_config(dev.default_output_config()?)?;
+            out_devs.push((b, dev, cfg));
+        }
+        let master_out = out_devs.first().map(|(b, ..)| *b);
+        let master_in = if master_out.is_none() {
+            in_devs.first().map(|(i, ..)| *i)
+        } else {
+            None
+        };
+        let rate = out_devs
+            .first()
+            .or(in_devs.first())
+            .map_or(DEFAULT_RATE, |(_, _, c)| c.sample_rate);
+        let mut out_limit = [out_target(rate); BUSES];
+
+        for (i, dev, cfg) in in_devs {
             let ch = cfg.channels as usize;
             let (mut prod, cons) = HeapRb::<f32>::new(RING).split();
             ins[i] = Some(cons);
             let w = waker.clone();
+            let mut rs = Resampler::new(
+                cfg.sample_rate as f64 / rate as f64,
+                in_target(rate),
+                master_in != Some(i),
+            );
             let stream = dev.build_input_stream(
                 cfg,
                 move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                    rs.observe(prod.occupied_len());
                     for frame in data.chunks_exact(ch) {
-                        let _ = prod.try_push(frame[0]);
+                        rs.push(frame[0], |y| {
+                            let _ = prod.try_push(y);
+                        });
                     }
                     wake(&w);
                 },
@@ -277,19 +304,27 @@ impl Engine {
             streams.push(stream);
         }
 
-        for (b, name) in preset.outputs.iter().enumerate() {
-            let Some(name) = name else { continue };
-            let dev = find(host.output_devices()?, name)?;
-            let cfg = f32_config(dev.default_output_config()?, &mut rate)?;
+        for (b, dev, cfg) in out_devs {
             let ch = cfg.channels as usize;
             let (prod, mut cons) = HeapRb::<f32>::new(RING).split();
             outs[b] = Some(prod);
+            let master = master_out == Some(b);
+            if !master {
+                // Its resampler holds it near out_target; the mixer waits on it only if stuck.
+                out_limit[b] = 2 * out_target(rate);
+            }
             let w = waker.clone();
+            let mut rs = Resampler::new(
+                rate as f64 / cfg.sample_rate as f64,
+                out_target(rate),
+                !master,
+            );
             let stream = dev.build_output_stream(
                 cfg,
                 move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                    rs.observe(cons.occupied_len());
                     for frame in data.chunks_exact_mut(ch) {
-                        frame.fill(cons.try_pop().unwrap_or(0.0));
+                        frame.fill(rs.pull(|| cons.try_pop().unwrap_or(0.0)));
                     }
                     wake(&w);
                 },
@@ -299,8 +334,6 @@ impl Engine {
             stream.play()?;
             streams.push(stream);
         }
-
-        let rate = rate.unwrap_or(DEFAULT_RATE);
 
         // VBAN in: one socket and thread per port, dispatching by stream name and sender.
         let mut net = Vec::new();
@@ -385,7 +418,7 @@ impl Engine {
             let (running, shared) = (running.clone(), shared.clone());
             let mixer = thread::Builder::new()
                 .name("potato-mixer".into())
-                .spawn(move || mix_loop(&shared, &running, rate, ins, outs, vban))?;
+                .spawn(move || mix_loop(&shared, &running, rate, ins, outs, out_limit, vban))?;
             let _ = waker.set(mixer.thread().clone());
             threads.push(mixer);
         }
@@ -436,6 +469,7 @@ fn mix_loop(
     rate: u32,
     mut ins: [Option<HeapCons<f32>>; STRIPS],
     mut outs: [Option<HeapProd<f32>>; BUSES],
+    out_limit: [usize; BUSES],
     mut vban: Vec<TxStream>,
 ) {
     let mut in_bufs = [[0.0f32; BLOCK]; STRIPS];
@@ -444,9 +478,10 @@ fn mix_loop(
     let mut out_stale = [false; BUSES];
     let mut dsp = Processor::new(rate);
     let (mut waiting_in, mut waiting_out): (Option<Instant>, Option<Instant>) = (None, None);
-    let target = out_target(rate);
     let ready = |c: &Option<HeapCons<f32>>| c.as_ref().is_some_and(|c| c.occupied_len() >= BLOCK);
-    let full = |p: &Option<HeapProd<f32>>| p.as_ref().is_some_and(|p| p.occupied_len() >= target);
+    let full = |b: usize, p: &Option<HeapProd<f32>>| {
+        p.as_ref().is_some_and(|p| p.occupied_len() >= out_limit[b])
+    };
     // True while `lag` holds and its timer has not yet run past `limit`.
     let keep_waiting = |lag: bool, since: &mut Option<Instant>, limit: Duration| {
         if !lag {
@@ -463,7 +498,7 @@ fn mix_loop(
             }
         }
         for (b, p) in outs.iter().enumerate() {
-            if p.is_some() && !full(p) {
+            if p.is_some() && !full(b, p) {
                 out_stale[b] = false;
             }
         }
@@ -473,7 +508,7 @@ fn mix_loop(
         }
         let lag_in: [bool; STRIPS] =
             array::from_fn(|i| ins[i].is_some() && !stale[i] && !ready(&ins[i]));
-        let lag_out: [bool; BUSES] = array::from_fn(|b| !out_stale[b] && full(&outs[b]));
+        let lag_out: [bool; BUSES] = array::from_fn(|b| !out_stale[b] && full(b, &outs[b]));
         let wait_in = keep_waiting(lag_in.contains(&true), &mut waiting_in, STALL);
         let wait_out = keep_waiting(lag_out.contains(&true), &mut waiting_out, OUT_STALL);
         if wait_in || wait_out {
@@ -549,7 +584,10 @@ mod tests {
     ) {
         let running = Arc::new(AtomicBool::new(true));
         let (sh, r) = (shared.clone(), running.clone());
-        let h = thread::spawn(move || mix_loop(&sh, &r, DEFAULT_RATE, ins, outs, Vec::new()));
+        let h = thread::spawn(move || {
+            let limit = [out_target(DEFAULT_RATE); BUSES];
+            mix_loop(&sh, &r, DEFAULT_RATE, ins, outs, limit, Vec::new())
+        });
         let t0 = Instant::now();
         while out_c.occupied_len() < want && t0.elapsed() < Duration::from_secs(2) {
             thread::sleep(Duration::from_millis(1));
@@ -693,7 +731,17 @@ mod tests {
 
         let running = Arc::new(AtomicBool::new(true));
         let (sh, r) = (shared.clone(), running.clone());
-        let h = thread::spawn(move || mix_loop(&sh, &r, DEFAULT_RATE, ins, outs, Vec::new()));
+        let h = thread::spawn(move || {
+            mix_loop(
+                &sh,
+                &r,
+                DEFAULT_RATE,
+                ins,
+                outs,
+                [out_target(DEFAULT_RATE); BUSES],
+                Vec::new(),
+            )
+        });
         let mut got = 0;
         let t0 = Instant::now();
         let mut buf = [0.0f32; BLOCK];

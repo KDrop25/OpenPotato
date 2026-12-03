@@ -63,10 +63,16 @@ pub fn loopback_test(playback: &str, capture: &str) -> Res<LoopbackReport> {
     let host = cpal::default_host();
     let out_dev = find(host.output_devices()?, playback)?;
     let in_dev = find(host.input_devices()?, capture)?;
-    let mut rate = None;
-    let ocfg = f32_config(out_dev.default_output_config()?, &mut rate)?;
-    let icfg = f32_config(in_dev.default_input_config()?, &mut rate)?;
-    let rate = rate.unwrap_or(48_000);
+    let ocfg = f32_config(out_dev.default_output_config()?)?;
+    let icfg = f32_config(in_dev.default_input_config()?)?;
+    if ocfg.sample_rate != icfg.sample_rate {
+        return Err(format!(
+            "cable ends run at {} Hz and {} Hz; set both to the same rate",
+            ocfg.sample_rate, icfg.sample_rate
+        )
+        .into());
+    }
+    let rate = ocfg.sample_rate;
     let (och, ich) = (ocfg.channels as usize, icfg.channels as usize);
 
     let lead = rate as usize / 2; // silence first, so capture is running when the signal starts

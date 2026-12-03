@@ -28,7 +28,12 @@
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V9M7 13.5l5-5 5 5M5 4h14"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></symbol>
-    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M10.34 4.79L10.61 2.1L13.39 2.1L13.66 4.79A7.4 7.4 0 0 1 15.92 5.72L18.02 4.01L19.99 5.98L18.28 8.08A7.4 7.4 0 0 1 19.21 10.34L21.9 10.61L21.9 13.39L19.21 13.66A7.4 7.4 0 0 1 18.28 15.92L19.99 18.02L18.02 19.99L15.92 18.28A7.4 7.4 0 0 1 13.66 19.21L13.39 21.9L10.61 21.9L10.34 19.21A7.4 7.4 0 0 1 8.08 18.28L5.98 19.99L4.01 18.02L5.72 15.92A7.4 7.4 0 0 1 4.79 13.66L2.1 13.39L2.1 10.61L4.79 10.34A7.4 7.4 0 0 1 5.72 8.08L4.01 5.98L5.98 4.01L8.08 5.72A7.4 7.4 0 0 1 10.34 4.79Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="18.5" r="1.6" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-app" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9h17M7 6.8h.01M9.5 6.8h.01"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
     <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
     <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
@@ -54,6 +59,14 @@
     <button role="tab" id="tab-network" data-view="network" aria-controls="view-network" aria-selected="false" tabindex="-1" title="Network (3)"><svg class="i" aria-hidden="true"><use href="#i-network"/></svg><span>Network</span><span class="badge" id="net-count" hidden></span></button>
     <button role="tab" id="tab-presets" data-view="presets" aria-controls="view-presets" aria-selected="false" tabindex="-1" title="Presets (4)"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Presets</span></button>
   </nav>
+  <div class="media" id="media" role="group" aria-label="Now playing" hidden>
+    <label class="vh" for="media-pick">Player</label>
+    <select class="input media-pick" id="media-pick" hidden></select>
+    <div class="media-meta" id="media-meta"><small id="media-app"></small><span id="media-title"></span></div>
+    <button class="icon-btn" data-mc="prev" aria-label="Previous track" title="Previous track"><svg class="i" aria-hidden="true"><use href="#i-prev"/></svg></button>
+    <button class="icon-btn" data-mc="play_pause" id="media-pp" aria-label="Play" title="Play"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></button>
+    <button class="icon-btn" data-mc="next" aria-label="Next track" title="Next track"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></button>
+  </div>
   <div class="session">
     <button class="btn" id="mode" title="Switch between the easy view and the full mixer"><svg class="i" aria-hidden="true"><use href="#i-mixer"/></svg><span>Advanced mixer</span></button>
     <span class="state" id="state" role="status" data-state="stopped"><i class="dot" aria-hidden="true"></i><span id="state-text">Stopped</span></span>
@@ -68,19 +81,25 @@
 <main id="main" tabindex="-1">
   <section class="view easy" id="view-easy" aria-labelledby="easy-title">
     <h2 id="easy-title" class="vh">Easy mode</h2>
-    <div class="card e-power">
+    <div class="e-power">
       <button class="power" id="e-power" aria-pressed="false" aria-describedby="e-power-sub"><span class="knob" aria-hidden="true"></span><span><strong id="e-power-text">Audio is off</strong><small id="e-power-sub">Turn on to start</small></span></button>
       <div class="row wrap">
         <button class="btn" data-open="remote"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>Phone remote</span></button>
         <button class="btn" data-open="hotkeys"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Settings</span></button>
       </div>
     </div>
-    <div class="e-grid">
-      <section class="card e-card" aria-labelledby="e-mic-t"><h3 id="e-mic-t"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg>Microphone</h3><div class="stack" id="e-mic"></div></section>
-      <section class="card e-card" aria-labelledby="e-out-t"><h3 id="e-out-t"><svg class="i" aria-hidden="true"><use href="#i-speaker"/></svg>Listen on</h3><div class="stack" id="e-out"></div></section>
-      <section class="card e-card" aria-labelledby="e-media-t"><h3 id="e-media-t"><svg class="i" aria-hidden="true"><use href="#i-music"/></svg>Now playing</h3><div class="stack" id="e-media"></div></section>
-      <section class="card e-card" aria-labelledby="e-apps-t"><h3 id="e-apps-t"><svg class="i" aria-hidden="true"><use href="#i-apps"/></svg>Apps</h3><div id="e-apps"></div></section>
+    <div class="e-flow">
+      <section class="e-side" aria-labelledby="e-ins-h">
+        <div class="e-side-head"><h3 id="e-ins-h">Inputs <small id="e-ins-n"></small></h3><button class="btn" id="e-add-in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Add input</span></button></div>
+        <div class="e-list" id="e-ins"></div>
+      </section>
+      <div class="e-mid" aria-hidden="true"><svg class="i"><use href="#i-chev"/></svg><svg class="i"><use href="#i-chev"/></svg><svg class="i"><use href="#i-chev"/></svg></div>
+      <section class="e-side" aria-labelledby="e-outs-h">
+        <div class="e-side-head"><h3 id="e-outs-h">Outputs <small id="e-outs-n"></small></h3><button class="btn" id="e-add-out"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Add output</span></button></div>
+        <div class="e-list" id="e-outs"></div>
+      </section>
     </div>
+    <div class="menu" id="e-menu" role="menu" popover></div>
   </section>
   <section class="view" id="view-mixer" role="tabpanel" aria-labelledby="tab-mixer">
     <div class="sec-head">
@@ -256,8 +275,17 @@
   </div>
 </dialog>
 
+<dialog class="modal" id="e-dlg" aria-labelledby="e-dlg-title">
+  <div class="dlg-head">
+    <h2 id="e-dlg-title"></h2>
+    <button class="icon-btn" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="dlg-body" id="e-dlg-body"></div>
+</dialog>
+
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
+<script src="knob.js"></script>
 <script src="easy.js"></script>
 <script src="settings.js"></script>
 <script src="setup.js"></script>

@@ -115,7 +115,7 @@ fn pwstr_take(p: PWSTR) -> String {
     s
 }
 
-fn friendly_name(dev: &IMMDevice) -> Option<String> {
+pub(crate) fn friendly_name(dev: &IMMDevice) -> Option<String> {
     unsafe {
         let store = dev.OpenPropertyStore(STGM_READ).ok()?;
         let v = store.GetValue(&PKEY_Device_FriendlyName).ok()?;

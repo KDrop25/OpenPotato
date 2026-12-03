@@ -69,8 +69,22 @@ function hotkeysHTML() {
     </div>`).join("")}</div>`
       : `<div class="empty"><strong>No shortcuts yet</strong><span>For example: Ctrl + Alt + M to mute your microphone from any app.</span></div>`}
     <div class="row"><button class="btn" id="hk-add">${icon("plus")}<span>Add shortcut</span></button></div>
+    <h3 class="set-h">PC sound</h3>
+    ${pcSound.auto === null ? "" : `<label class="switch"><span>Start OpenPotato when I sign in</span><input type="checkbox" role="switch" id="set-auto"${pcSound.auto ? " checked" : ""}></label>
+    <p class="hint">While OpenPotato is your PC's sound device, PC sound only plays while it runs.</p>`}
+    ${pcSound.st ? `<p class="muted">Windows plays through <strong>${esc(pcSound.st.playback ?? "unknown")}</strong> and records from <strong>${esc(pcSound.st.recording ?? "unknown")}</strong>.</p>` : ""}
+    <div class="row wrap"><button class="btn" id="set-restore"${pcSound.st && !pcSound.st.saved_playback && !pcSound.st.saved_recording ? " disabled" : ""}>Restore my previous sound devices</button>
+      <span class="muted">Puts back the speakers and microphone Windows used before OpenPotato.</span></div>
     <h3 class="set-h">Setup</h3>
     <div class="row"><button class="btn" data-setup>Run setup again</button><span class="muted">Walks through devices, cables, network and shortcuts.</span></div>`;
+}
+
+// Autostart and Windows default devices; read fresh each time Settings opens.
+let pcSound = { auto: null, st: null };
+async function loadPcSound() {
+  const [auto, st] = await Promise.all([invoke("get_autostart").catch(() => null), invoke("default_status").catch(() => null)]);
+  pcSound = { auto, st };
+  renderHotkeys();
 }
 
 function renderHotkeys() {
@@ -108,11 +122,15 @@ hkBody.addEventListener("change", (e) => {
     b.target = t.value;
     if (!actionsFor(b.target).includes(b.action)) b.action = actionsFor(b.target)[0];
   } else if (d.hka) hk.binds[+d.hka].action = t.value;
-  else return;
+  else if (t.id === "set-auto") {
+    invoke("set_autostart", { on: t.checked }).then(() => (pcSound.auto = t.checked))
+      .catch((err) => { t.checked = !t.checked; toast(`Couldn't change start at sign-in: ${err}`, { kind: "err" }); });
+    return;
+  } else return;
   applyHotkeys();
 });
 
-hkBody.addEventListener("click", (e) => {
+hkBody.addEventListener("click", async (e) => {
   const t = e.target.closest("button");
   if (!t) return;
   if (t.id === "hk-add") {
@@ -123,6 +141,13 @@ hkBody.addEventListener("click", (e) => {
   } else if (t.dataset.rec) {
     recording = recording === +t.dataset.rec ? null : +t.dataset.rec;
     renderHotkeys();
+  } else if (t.id === "set-restore") {
+    t.disabled = true;
+    const r = await Promise.allSettled([invoke("restore_default_playback"), invoke("restore_default_recording")]);
+    const bad = r.find((x) => x.status === "rejected");
+    toast(bad ? `Couldn't restore everything: ${bad.reason}` : "Your previous speakers and microphone are back as the Windows defaults.", { kind: bad ? "err" : "" });
+    await loadPcSound();
+    $("#set-restore")?.focus();
   } else if (t.dataset.hkdel) {
     hk.binds.splice(+t.dataset.hkdel, 1);
     hkErr = {};
@@ -277,7 +302,7 @@ $("#rm-copy").addEventListener("click", () => copy(remoteInfo.url, "Link"));
 document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-open]");
   if (!t) return;
-  if (t.dataset.open === "hotkeys") { hkErr = {}; openDialog($("#hotkeys")); renderHotkeys(); }
+  if (t.dataset.open === "hotkeys") { hkErr = {}; openDialog($("#hotkeys")); renderHotkeys(); loadPcSound(); }
   else if (t.dataset.open === "remote") { renderRemote(); openDialog($("#remote")); checkFirewall(); }
 });
 
@@ -286,6 +311,8 @@ let fw = null, fwPublic = false; // firewall_status() result; "also allow on Pub
 let adapters = [];
 let peers = null;
 let discoverable = store.get("op.net.discoverable", true);
+// The name other PCs see for streams from here: the host name, VBAN's 16 printable bytes.
+const myStreamName = async () => ((await invoke("status").catch(() => null))?.host_name ?? "").replace(/[^ -~]/g, "").slice(0, 16) || "OpenPotato";
 
 function renderFirewall() {
   const html = !fw || fw.allowed ? "" : `<div class="fw-banner">
@@ -343,9 +370,8 @@ document.addEventListener("click", async (e) => {
     t.lastElementChild.textContent = "Search";
   } else if (t.dataset.psend) {
     const p = peers[+t.dataset.psend], bus = +$(`#pb-${t.dataset.psend}`).value;
-    const host = (await invoke("status").catch(() => null))?.host_name ?? "";
-    const name = host.replace(/[^ -~]/g, "").slice(0, 16) || "OpenPotato"; // VBAN: 16 bytes
-    preset.vban_out.push({ bus, to: `${p.ip}:${p.vban_port}`, name, format: "int16", channels: 2 });
+    const name = await myStreamName();
+    preset.vban_out.push({ bus, strip: null, to: `${p.ip}:${p.vban_port}`, name, format: "int16", channels: 2, enabled: true });
     renderAll();
     restartIfRunning();
     toast(`Sending ${BUS[bus]} to ${p.name}. On ${p.name}, press Find incoming streams, then Add.`);

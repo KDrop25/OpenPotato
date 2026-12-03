@@ -37,7 +37,7 @@ const isVirtualDev = (n) => /cable|virtual|voicemeeter|blackhole|loopback/i.test
 const stripLabel = (i) => `In ${i + 1}`;
 const label = (kind, i) => (kind === "strip" ? stripLabel(i) : BUS[i]);
 const netIn = (i) => preset.vban_in.find((v) => v.strip === i);
-const netOut = (b) => preset.vban_out.filter((v) => v.bus === b);
+const netOut = (b) => preset.vban_out.filter((v) => v.bus === b && v.strip == null); // strip sets: that input is sent instead
 
 function opts(list, selected, none) {
   const missing = selected && !list.includes(selected) ? [selected] : [];
@@ -122,15 +122,11 @@ function scaleHTML() {
   return [0, -12, -24, -48].map((d) => `<span style="bottom:${at(d)}%">${d}</span>`).join("");
 }
 
-// Three short vertical sliders on every card; double-click returns one to 0.
-function miniToneHTML(kind, i) {
-  const name = label(kind, i);
-  return `<div class="tone" role="group" aria-label="${name} tone">${BANDS.map((b) => {
-    const v = chOf(kind, i).tone[b];
-    return `<div><input type="range" class="mini" id="tn-${kind}-${i}-${b}" min="-12" max="12" step="0.5" value="${v}" data-path="graph.${kind}s.${i}.tone.${b}" data-unit="dB"
-      aria-label="${name} ${b}" aria-valuetext="${fmt(v, "dB")}" title="${cap(b)} (double-click for 0)"><span aria-hidden="true">${cap(b)}</span></div>`;
-  }).join("")}</div>`;
-}
+// Bass / mid / treble knobs (knob.js); `pre` keeps ids unique per place they appear.
+const toneKnobs = (kind, i, pre, size = "", who = label(kind, i)) => BANDS.map((b) => knobHTML({
+  path: `graph.${kind}s.${i}.tone.${b}`, text: cap(b), name: `${who} ${b}`, size, id: `${pre}-${kind}-${i}-${b}`,
+})).join("");
+const miniToneHTML = (kind, i) => `<div class="tone" role="group" aria-label="${label(kind, i)} tone">${toneKnobs(kind, i, "tn", "sm")}</div>`;
 
 function fxButton(kind, i, active) {
   const name = label(kind, i);
@@ -249,7 +245,7 @@ function streamInHTML(v, k) {
   const issue = inIssue(v, k);
   const id = (f) => `ni${k}-${f}`;
   return `<article class="stream" aria-labelledby="${id("t")}">
-    <div class="stream-head"><h4 id="${id("t")}">${esc(v.name || "Any stream")} → ${stripLabel(v.strip)}</h4><span class="pill" id="ns-in-${k}" data-s="waiting">${running ? "Waiting" : "Stopped"}</span>
+    <div class="stream-head"><h4 id="${id("t")}">${esc(v.name || "Any stream")} → ${stripLabel(v.strip)}</h4><span class="pill" id="ns-in-${k}" data-s="waiting">${v.enabled === false ? "Turned off" : running ? "Waiting" : "Stopped"}</span>
       <button class="icon-btn sm" data-del="in-${k}" aria-label="Remove incoming stream ${esc(v.name)}" title="Remove">${icon("trash")}</button></div>
     <div class="fields">
       ${fieldHTML(id("strip"), "Plays on", `<select class="input" id="${id("strip")}" data-ni="${k}.strip">${stripChoices(v.strip)}</select>`)}
@@ -267,10 +263,12 @@ function streamOutHTML(v, k) {
   const issue = outIssue(v);
   const id = (f) => `no${k}-${f}`;
   return `<article class="stream" aria-labelledby="${id("t")}">
-    <div class="stream-head"><h4 id="${id("t")}">${BUS[v.bus]} → ${esc(v.name)} @ ${esc(v.to)}</h4><span class="pill" id="ns-out-${k}" data-s="waiting">${running ? "Waiting" : "Stopped"}</span>
+    <div class="stream-head"><h4 id="${id("t")}">${v.strip != null ? stripLabel(v.strip) : BUS[v.bus]} → ${esc(v.name)} @ ${esc(v.to)}</h4><span class="pill" id="ns-out-${k}" data-s="waiting">${v.enabled === false ? "Turned off" : running ? "Waiting" : "Stopped"}</span>
       <button class="icon-btn sm" data-del="out-${k}" aria-label="Remove outgoing stream ${esc(v.name)}" title="Remove">${icon("trash")}</button></div>
     <div class="fields">
-      ${fieldHTML(id("bus"), "Sends output", `<select class="input" id="${id("bus")}" data-no="${k}.bus">${busChoices(v.bus)}</select>`)}
+      ${v.strip != null
+        ? fieldHTML(id("strip"), "Sends input", `<select class="input" id="${id("strip")}" data-no="${k}.strip">${preset.graph.strips.map((_, i) => `<option value="${i}"${i === v.strip ? " selected" : ""}>${stripLabel(i)}</option>`).join("")}</select>`)
+        : fieldHTML(id("bus"), "Sends output", `<select class="input" id="${id("bus")}" data-no="${k}.bus">${busChoices(v.bus)}</select>`)}
       ${fieldHTML(id("to"), "Destination", `<input class="input mono" id="${id("to")}" placeholder="192.168.1.20:6980" value="${esc(v.to)}" data-no="${k}.to" aria-invalid="${!!issue}"${issue ? ` aria-describedby="${id("to")}-err"` : ""}>`, issue)}
       ${fieldHTML(id("name"), "Stream name", `<input class="input" id="${id("name")}" maxlength="16" value="${esc(v.name)}" data-no="${k}.name">`)}
       ${fieldHTML(id("fmt"), "Format", `<select class="input" id="${id("fmt")}" data-no="${k}.format" title="int16 uses half the bandwidth; float32 is lossless">${FORMATS.map((f) => `<option${f === v.format ? " selected" : ""}>${f}</option>`).join("")}</select>`)}
@@ -294,7 +292,7 @@ function renderNetwork() {
 const freeStrip = () => [5, 6, 7, 0, 1, 2, 3, 4].find((i) => !preset.inputs[i] && !netIn(i)) ?? 7;
 
 function addIn(fields = {}) {
-  preset.vban_in.push({ strip: freeStrip(), port: 6980, name: "", from: "", jitter_ms: 20, ...fields });
+  preset.vban_in.push({ strip: freeStrip(), port: 6980, name: "", from: "", jitter_ms: 20, enabled: true, ...fields });
   renderAll();
   restartIfRunning();
   $(`#ni${preset.vban_in.length - 1}-name`)?.focus();
@@ -396,7 +394,6 @@ function fmt(v, unit) {
   return `${+(+v).toFixed(1)} ${unit}`;
 }
 const sw = (path, text, on) => `<label class="switch"><span>${text}</span><input type="checkbox" role="switch" data-path="${path}"${on ? " checked" : ""}></label>`;
-const toneSliders = (kind, i, pre) => BANDS.map((b) => slider(`graph.${kind}s.${i}.tone.${b}`, cap(b), -12, 12, 0.5, chOf(kind, i).tone[b], "dB", false, pre)).join("");
 
 // XY pads on input strips. All values -1..1. `down` is the y value at the bottom edge.
 const PADS = {
@@ -460,7 +457,7 @@ function padFromPointer(e) {
 
 function fxHTML(kind, i) {
   const tone = `<section class="fx-sec"><div class="row"><h3>Tone</h3><span class="spacer"></span><button class="btn sm ghost" data-tonereset="${kind}-${i}">Reset tone</button></div>
-    ${toneSliders(kind, i, "fx")}</section>`;
+    <div class="tone-row" role="group" aria-label="Tone">${toneKnobs(kind, i, "fx")}</div></section>`;
   if (kind === "strip") {
     const s = preset.graph.strips[i], p = `graph.strips.${i}`;
     return `${tone}<section class="fx-sec"><h3>Sound shaping</h3>${padHTML(i)}</section>
@@ -504,6 +501,11 @@ function withDefaults(p) {
   for (const c of [...p.graph.strips, ...p.graph.buses]) c.tone ??= { bass: 0, mid: 0, treble: 0 };
   for (const s of p.graph.strips) for (const k in PADS) s[k] ??= { ...PADS[k].def };
   p.bind_ip ??= "";
+  const meta = (m, d) => ({ ...d, ...m });
+  p.strip_meta = Array.from({ length: 8 }, (_, i) => meta(p.strip_meta?.[i], { kind: "", name: "", app_exe: "", cable_instance: "" }));
+  p.bus_meta = Array.from({ length: 8 }, (_, i) => meta(p.bus_meta?.[i], { kind: "", name: "" }));
+  for (const v of p.vban_in) v.enabled ??= true;
+  for (const v of p.vban_out) { v.enabled ??= true; v.strip ??= null; }
   return p;
 }
 
@@ -638,8 +640,6 @@ document.addEventListener("input", (e) => {
 document.addEventListener("dblclick", (e) => {
   const t = e.target.closest("[data-gain]");
   if (t) { t.value = 0; setGain(t); }
-  const tone = e.target.closest('input[data-path*=".tone."]');
-  if (tone) { tone.value = 0; tone.dispatchEvent(new Event("input", { bubbles: true })); }
   const pad = e.target.closest(".xy");
   if (pad) { const [i, k] = pad.dataset.xy.split("."); setPad(+i, k, PADS[k].def.x, PADS[k].def.y); }
 });
@@ -718,9 +718,11 @@ document.addEventListener("click", async (e) => {
     redrawFx(t.id);
   } else if (d.tonereset) {
     const [kind, i] = d.tonereset.split("-");
-    chOf(kind, +i).tone = { bass: 0, mid: 0, treble: 0 };
+    for (const b of BANDS) { // every copy of the knob updates in place; focus stays on this button
+      const k = $(`[data-knob="graph.${kind}s.${i}.tone.${b}"]`);
+      if (k) setKnob(k, 0); else chOf(kind, +i).tone[b] = 0;
+    }
     pushGraph();
-    redrawFx(t.id);
   } else if (t.classList.contains("clip")) {
     t.classList.remove("on");
   } else if (d.del) {
@@ -786,7 +788,7 @@ $("#cables").addEventListener("click", async () => {
 
 $("#add-in").addEventListener("click", () => addIn());
 $("#add-out").addEventListener("click", () => {
-  preset.vban_out.push({ bus: HW, to: "127.0.0.1:6980", name: "OpenPotato", format: "int16", channels: 2 });
+  preset.vban_out.push({ bus: HW, strip: null, to: "127.0.0.1:6980", name: "OpenPotato", format: "int16", channels: 2, enabled: true });
   renderAll();
   restartIfRunning();
   $(`#no${preset.vban_out.length - 1}-to`)?.focus();
@@ -913,6 +915,47 @@ async function statusLoop() {
   setTimeout(statusLoop, 500);
 }
 
+// ---------- Now playing (header, both modes) ----------
+let media = [], mediaId = null, mediaSig = "";
+function renderMedia() {
+  $("#media").hidden = !media.length;
+  if (!media.length) return;
+  const m = media.find((x) => x.id === mediaId) ?? media.find((x) => x.playing) ?? media[0];
+  mediaId = m.id;
+  const pick = $("#media-pick");
+  const sig = JSON.stringify(media.map((x) => [x.id, x.app]));
+  if (sig !== mediaSig && pick !== document.activeElement) {
+    mediaSig = sig;
+    pick.innerHTML = media.map((x) => `<option value="${esc(x.id)}">${esc(x.app)}</option>`).join("");
+  }
+  pick.value = m.id;
+  pick.hidden = media.length < 2;
+  const text = [m.title || "Unknown title", m.artist].filter(Boolean).join(" – ");
+  $("#media-app").textContent = m.app;
+  $("#media-title").textContent = text;
+  $("#media-meta").title = `${m.app}: ${text}`;
+  const pp = $("#media-pp"), what = m.playing ? "Pause" : "Play";
+  if (pp.title !== what) {
+    pp.innerHTML = icon(m.playing ? "pause" : "play");
+    pp.title = what;
+    pp.setAttribute("aria-label", what);
+  }
+}
+async function mediaLoop() {
+  clearTimeout(mediaLoop.t);
+  if (!document.hidden) try { media = await invoke("media"); renderMedia(); } catch { /* no media support; block stays hidden */ }
+  mediaLoop.t = setTimeout(mediaLoop, 1000);
+}
+$("#media-pick").addEventListener("change", (e) => { mediaId = e.target.value; renderMedia(); });
+$("#media").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-mc]");
+  if (!b || !mediaId) return;
+  try { await invoke("media_cmd", { id: mediaId, cmd: b.dataset.mc }); }
+  catch (err) { toast(`Couldn't control playback: ${err}`, { kind: "err" }); return; }
+  setTimeout(mediaLoop, 300);
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) mediaLoop(); });
+
 // ---------- Start-up ----------
 // Runs after easy.js and settings.js have loaded (they add to this file's globals).
 document.addEventListener("DOMContentLoaded", async () => {
@@ -929,6 +972,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   await pushGraph();
   meterLoop();
   statusLoop();
+  mediaLoop();
   initEasy();
   initSettings();
   if (!store.get("op.welcomed", false)) openSetup();

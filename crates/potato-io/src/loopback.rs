@@ -26,6 +26,8 @@ pub struct LoopbackReport {
     /// Level of the recording relative to the signal.
     pub gain_db: f32,
     pub captured_frames: usize,
+    /// Peak heard on the `other` capture device meanwhile (cross-talk check), if one was given.
+    pub other_peak: Option<f32>,
 }
 
 /// Deterministic pseudo-noise (LCG), so the recording can be matched sample by sample.
@@ -53,7 +55,8 @@ fn align(reference: &[f32], captured: &[f32], from: usize, to: usize) -> Option<
     Some((lag, corr, 10.0 * (gg / rr).log10()))
 }
 
-pub fn loopback_test(playback: &str, capture: &str) -> Res<LoopbackReport> {
+/// `other`: another cable's capture end, recorded at the same time; it should stay silent.
+pub fn loopback_test(playback: &str, capture: &str, other: Option<&str>) -> Res<LoopbackReport> {
     if !is_virtual(cable_key(playback)) {
         return Err(format!(
             "{playback:?} does not look like a virtual cable; refusing to play into it"
@@ -108,10 +111,31 @@ pub fn loopback_test(playback: &str, capture: &str) -> Res<LoopbackReport> {
         |e| eprintln!("capture error: {e}"),
         None,
     )?;
+    let other_peak = Arc::new(Mutex::new(0.0f32));
+    let other_stream = match other {
+        None => None,
+        Some(name) => {
+            let dev = find(host.input_devices()?, name)?;
+            let cfg = f32_config(dev.default_input_config()?)?;
+            let pk = other_peak.clone();
+            let s = dev.build_input_stream(
+                cfg,
+                move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                    let m = data.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                    let mut p = pk.lock().unwrap();
+                    *p = p.max(m);
+                },
+                |e| eprintln!("other capture error: {e}"),
+                None,
+            )?;
+            s.play()?;
+            Some(s)
+        }
+    };
     inp.play()?;
     out.play()?;
     thread::sleep(Duration::from_millis(2500)); // lead 0.5 s + signal 1 s + 1 s for latency
-    drop((out, inp));
+    drop((out, inp, other_stream));
 
     let captured = rec.lock().unwrap().clone();
     let (lag, correlation, gain_db) = align(&signal, &captured, 0, captured.len())
@@ -122,6 +146,7 @@ pub fn loopback_test(playback: &str, capture: &str) -> Res<LoopbackReport> {
         correlation,
         gain_db,
         captured_frames: captured.len(),
+        other_peak: other.map(|_| *other_peak.lock().unwrap()),
     })
 }
 
@@ -147,6 +172,6 @@ mod tests {
 
     #[test]
     fn refuses_real_speakers() {
-        assert!(loopback_test("Speakers (2- USB-UAC AP)", "x").is_err());
+        assert!(loopback_test("Speakers (2- USB-UAC AP)", "x", None).is_err());
     }
 }

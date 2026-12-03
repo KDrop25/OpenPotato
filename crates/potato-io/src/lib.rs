@@ -149,7 +149,7 @@ fn pair_key(key: &str) -> String {
 fn is_virtual(key: &str) -> bool {
     let k = key.to_lowercase();
     !k.contains("voicemeeter")
-        && ["cable", "virtual", "blackhole", "loopback"]
+        && ["cable", "virtual", "blackhole", "loopback", "openpotato"]
             .iter()
             .any(|w| k.contains(w))
 }
@@ -732,6 +732,11 @@ mod tests {
             (
                 "Speakers (OpenPotato Cable Input)",
                 "Microphone (OpenPotato Cable Output)",
+            ),
+            // per-app cables: "OpenPotato <app>"
+            (
+                "Speakers (OpenPotato Spotify)",
+                "Microphone Array (OpenPotato Spotify)",
             ),
         ] {
             let mut devs = dev_machine();

@@ -1,0 +1,417 @@
+//! OpenPotato virtual cables: one driver device (ROOT\OpenPotatoCable) per cable, created and
+//! removed on demand, each named "OpenPotato <name>". Creating and removing devices needs admin,
+//! so the app re-runs itself elevated (`--cable ...`, one Windows prompt) and reads the JSON
+//! result; listing needs no admin.
+use serde::{Deserialize, Serialize};
+use std::{ffi::c_void, time::Duration};
+use windows::{
+    core::{HSTRING, PCWSTR, PWSTR},
+    Win32::{
+        Devices::{
+            DeviceAndDriverInstallation::{
+                DiInstallDevice, DiUninstallDevice, SetupDiCallClassInstaller,
+                SetupDiCreateDeviceInfoList, SetupDiCreateDeviceInfoW,
+                SetupDiDestroyDeviceInfoList, SetupDiGetDeviceInstanceIdW, SetupDiOpenDeviceInfoW,
+                SetupDiSetClassInstallParamsW, SetupDiSetDeviceRegistryPropertyW, DICD_GENERATE_ID,
+                DICS_FLAG_GLOBAL, DICS_PROPCHANGE, DIF_PROPERTYCHANGE, DIF_REGISTERDEVICE,
+                DIINSTALLDEVICE_FLAGS, GUID_DEVCLASS_MEDIA, HDEVINFO, SPDRP_FRIENDLYNAME,
+                SPDRP_HARDWAREID, SP_CLASSINSTALL_HEADER, SP_DEVINFO_DATA, SP_PROPCHANGE_PARAMS,
+            },
+            FunctionDiscovery::PKEY_Device_FriendlyName,
+        },
+        Foundation::{CloseHandle, HWND},
+        Media::Audio::{
+            eCapture, eRender, EDataFlow, IDeviceTopology, IMMDevice, IMMDeviceEnumerator,
+            MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        },
+        System::{
+            Com::{
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+                StructuredStorage::PropVariantToStringAlloc, CLSCTX_ALL, COINIT_MULTITHREADED,
+                STGM_READ,
+            },
+            Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE},
+        },
+        UI::{
+            Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
+            WindowsAndMessaging::SW_HIDE,
+        },
+    },
+};
+
+pub const HWID: &str = r"ROOT\OpenPotatoCable";
+const PREFIX: &str = "OpenPotato ";
+
+type Res<T> = Result<T, String>;
+
+fn e(err: windows::core::Error) -> String {
+    err.message()
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Cable {
+    /// What the user called it (an app name, "Desktop", "Mic").
+    pub name: String,
+    /// Endpoint apps play into.
+    pub playback: String,
+    /// Endpoint OpenPotato records from.
+    pub capture: String,
+    /// Device instance id, for removal.
+    pub instance: String,
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+fn as_bytes(w: &[u16]) -> &[u8] {
+    // SAFETY: u16 slice reinterpreted as bytes (registry properties are byte buffers).
+    unsafe { std::slice::from_raw_parts(w.as_ptr() as *const u8, w.len() * 2) }
+}
+
+/// Device friendly name for a cable: "OpenPotato <name>", without characters that would
+/// confuse the "Endpoint (Device)" parsing elsewhere.
+pub fn friendly(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .filter(|c| !matches!(c, '(' | ')' | '\\' | '/' | '"'))
+        .take(40)
+        .collect();
+    format!("{PREFIX}{}", clean.trim())
+}
+
+struct DevInfo(HDEVINFO);
+impl Drop for DevInfo {
+    fn drop(&mut self) {
+        let _ = unsafe { SetupDiDestroyDeviceInfoList(self.0) };
+    }
+}
+
+/// (Elevated) create one cable device and install the OpenPotato driver on it.
+fn create_device(name: &str) -> Res<String> {
+    unsafe {
+        let set =
+            DevInfo(SetupDiCreateDeviceInfoList(Some(&GUID_DEVCLASS_MEDIA), None).map_err(e)?);
+        let mut info = SP_DEVINFO_DATA {
+            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        SetupDiCreateDeviceInfoW(
+            set.0,
+            &HSTRING::from("MEDIA"),
+            &GUID_DEVCLASS_MEDIA,
+            PCWSTR::null(),
+            None,
+            DICD_GENERATE_ID,
+            Some(&mut info),
+        )
+        .map_err(e)?;
+        let hwid: Vec<u16> = HWID.encode_utf16().chain([0, 0]).collect(); // REG_MULTI_SZ
+        SetupDiSetDeviceRegistryPropertyW(
+            set.0,
+            &mut info,
+            SPDRP_HARDWAREID,
+            Some(as_bytes(&hwid)),
+        )
+        .map_err(e)?;
+        SetupDiSetDeviceRegistryPropertyW(
+            set.0,
+            &mut info,
+            SPDRP_FRIENDLYNAME,
+            Some(as_bytes(&wide(&friendly(name)))),
+        )
+        .map_err(e)?;
+        SetupDiCallClassInstaller(DIF_REGISTERDEVICE, set.0, Some(&info)).map_err(e)?;
+        let mut buf = [0u16; 256];
+        let mut len = 0u32;
+        SetupDiGetDeviceInstanceIdW(set.0, &info, Some(&mut buf), Some(&mut len)).map_err(e)?;
+        let instance = String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize]);
+        // Best driver from the driver store (installed once by tools\install-driver.ps1).
+        if let Err(err) = DiInstallDevice(None, set.0, &info, None, DIINSTALLDEVICE_FLAGS(0), None)
+        {
+            let _ = DiUninstallDevice(HWND::default(), set.0, &info, 0, None);
+            return Err(format!(
+                "the OpenPotato cable driver is not installed or not allowed ({})",
+                err.message()
+            ));
+        }
+        // Installing the driver resets the name from the INF; set ours again and restart the
+        // device so Windows names its speaker and microphone after it.
+        let fname = wide(&friendly(name));
+        SetupDiSetDeviceRegistryPropertyW(
+            set.0,
+            &mut info,
+            SPDRP_FRIENDLYNAME,
+            Some(as_bytes(&fname)),
+        )
+        .map_err(e)?;
+        let params = SP_PROPCHANGE_PARAMS {
+            ClassInstallHeader: SP_CLASSINSTALL_HEADER {
+                cbSize: std::mem::size_of::<SP_CLASSINSTALL_HEADER>() as u32,
+                InstallFunction: DIF_PROPERTYCHANGE,
+            },
+            StateChange: DICS_PROPCHANGE,
+            Scope: DICS_FLAG_GLOBAL,
+            HwProfile: 0,
+        };
+        SetupDiSetClassInstallParamsW(
+            set.0,
+            Some(&info),
+            Some(&params.ClassInstallHeader),
+            std::mem::size_of::<SP_PROPCHANGE_PARAMS>() as u32,
+        )
+        .map_err(e)?;
+        SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set.0, Some(&info)).map_err(e)?;
+        Ok(instance)
+    }
+}
+
+/// (Elevated) remove a cable device by instance id. Only OpenPotato cables (ROOT\MEDIA\...).
+fn remove_device(instance: &str) -> Res<()> {
+    if !instance.to_uppercase().starts_with(r"ROOT\MEDIA\") {
+        return Err(format!("{instance} is not an OpenPotato cable"));
+    }
+    unsafe {
+        let set =
+            DevInfo(SetupDiCreateDeviceInfoList(Some(&GUID_DEVCLASS_MEDIA), None).map_err(e)?);
+        let mut info = SP_DEVINFO_DATA {
+            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        SetupDiOpenDeviceInfoW(set.0, &HSTRING::from(instance), None, 0, Some(&mut info))
+            .map_err(e)?;
+        DiUninstallDevice(HWND::default(), set.0, &info, 0, None).map_err(e)
+    }
+}
+
+fn com() {
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+}
+
+fn take(p: PWSTR) -> String {
+    let s = unsafe { p.to_string() }.unwrap_or_default();
+    unsafe { CoTaskMemFree(Some(p.0 as *const c_void)) };
+    s
+}
+
+/// The driver device an endpoint belongs to, as "root#media#0008" style text (lowercase).
+fn endpoint_devnode(d: &IMMDevice) -> Option<String> {
+    unsafe {
+        let topo: IDeviceTopology = d.Activate(CLSCTX_ALL, None).ok()?;
+        let conn = topo.GetConnector(0).ok()?;
+        Some(take(conn.GetDeviceIdConnectedTo().ok()?).to_lowercase())
+    }
+}
+
+fn name_of(d: &IMMDevice) -> Option<String> {
+    unsafe {
+        let store = d.OpenPropertyStore(STGM_READ).ok()?;
+        let v = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
+        PropVariantToStringAlloc(&v).ok().map(take)
+    }
+}
+
+/// Active endpoints of one direction: (name, devnode, device).
+fn endpoints(flow: EDataFlow) -> Vec<(String, String, IMMDevice)> {
+    com();
+    let Ok(en) = (unsafe {
+        CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+    }) else {
+        return Vec::new();
+    };
+    let Ok(col) = (unsafe { en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) }) else {
+        return Vec::new();
+    };
+    (0..unsafe { col.GetCount() }.unwrap_or(0))
+        .filter_map(|i| {
+            let d = unsafe { col.Item(i) }.ok()?;
+            Some((name_of(&d)?, endpoint_devnode(&d).unwrap_or_default(), d))
+        })
+        .collect()
+}
+
+fn devnode_key(instance: &str) -> String {
+    instance.replace('\\', "#").to_lowercase()
+}
+
+/// Every OpenPotato cable present, with its endpoints.
+pub fn list() -> Vec<Cable> {
+    let (outs, ins) = (endpoints(eRender), endpoints(eCapture));
+    let mut v: Vec<Cable> = outs
+        .iter()
+        .filter(|(_, node, _)| node.contains("root#media#"))
+        .filter_map(|(play, node, _)| {
+            let (cap, ..) = ins.iter().find(|(_, n, _)| n == node)?;
+            // devnode text "...root#media#0008#{...}" -> instance "ROOT\MEDIA\0008"
+            let start = node.find("root#media#")?;
+            let id: String = node[start..]
+                .split('#')
+                .take(3)
+                .collect::<Vec<_>>()
+                .join("\\");
+            let name = play
+                .rsplit_once('(')
+                .map(|(_, d)| d.trim_end_matches(')').trim())
+                .unwrap_or(play)
+                .strip_prefix(PREFIX)
+                .unwrap_or("")
+                .to_string();
+            (!name.is_empty() || play.contains("OpenPotato")).then(|| Cable {
+                name: if name.is_empty() {
+                    "Cable".into()
+                } else {
+                    name
+                },
+                playback: play.clone(),
+                capture: cap.clone(),
+                instance: id.to_uppercase(),
+            })
+        })
+        .collect();
+    v.sort_by(|a, b| a.instance.cmp(&b.instance));
+    v
+}
+
+/// (Elevated) after creating `instance`, wait for its two endpoints (they are named from the
+/// device's friendly name, "Speakers (OpenPotato <name>)"; Windows does not let apps rename
+/// endpoints, so whatever it chose is returned).
+fn wait_endpoints(instance: &str, name: &str) -> Res<Cable> {
+    let key = devnode_key(instance);
+    let want = friendly(name);
+    let mut last = None;
+    for k in 0..60 {
+        let find = |flow| {
+            endpoints(flow)
+                .into_iter()
+                .find(|(_, n, _)| n.contains(&key))
+        };
+        if let (Some(play), Some(cap)) = (find(eRender), find(eCapture)) {
+            let named = play.0.contains(&want) && cap.0.contains(&want);
+            last = Some((play.0, cap.0));
+            if named || k >= 40 {
+                break; // renamed after the restart, or give up waiting for the new names
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let (playback, capture) =
+        last.ok_or("the cable was created but its speaker and microphone did not appear")?;
+    Ok(Cable {
+        name: name.into(),
+        playback,
+        capture,
+        instance: instance.into(),
+    })
+}
+
+// --- Elevation ---
+
+/// Entry point for `OpenPotato.exe --cable <create|remove> --out <file> <args...>` (run
+/// elevated). Writes `{"ok": [...]}` or `{"error": "..."}` to the out file.
+pub fn cli(args: &[String]) -> i32 {
+    let out = args
+        .iter()
+        .position(|a| a == "--out")
+        .and_then(|i| args.get(i + 1).cloned());
+    let rest: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| *a != "--out" && args.get(i.wrapping_sub(1)).is_none_or(|p| p != "--out"))
+        .map(|(_, a)| a)
+        .collect();
+    com();
+    let result: Res<serde_json::Value> = match rest.first().map(|s| s.as_str()) {
+        Some("create") => rest[1..]
+            .iter()
+            .map(|n| create_device(n).and_then(|id| wait_endpoints(&id, n)))
+            .collect::<Res<Vec<Cable>>>()
+            .map(|v| serde_json::json!(v)),
+        Some("remove") => rest[1..]
+            .iter()
+            .map(|id| remove_device(id))
+            .collect::<Res<Vec<()>>>()
+            .map(|_| serde_json::json!([])),
+        _ => Err("usage: --cable create <name>... | remove <instance>...".into()),
+    };
+    let body = match &result {
+        Ok(v) => serde_json::json!({ "ok": v }),
+        Err(m) => serde_json::json!({ "error": m }),
+    };
+    if let Some(path) = out {
+        let _ = std::fs::write(path, body.to_string());
+    }
+    i32::from(result.is_err())
+}
+
+/// Run this exe elevated with `args` (one Windows admin prompt) and return its JSON result.
+fn elevated(args: &[String]) -> Res<serde_json::Value> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let out = std::env::temp_dir().join(format!("openpotato-cable-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&out);
+    let quote = |s: &str| format!("\"{}\"", s.replace('"', ""));
+    let params: Vec<String> = ["--cable".to_string()]
+        .into_iter()
+        .chain(args.iter().map(|a| quote(a)))
+        .chain(["--out".into(), quote(&out.to_string_lossy())])
+        .collect();
+    let (file, params) = (
+        HSTRING::from(exe.as_os_str()),
+        HSTRING::from(params.join(" ")),
+    );
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: windows::core::w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        ShellExecuteExW(&mut info)
+            .map_err(|_| "Windows did not allow it (the admin prompt was declined)".to_string())?;
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let mut code = 0u32;
+        let _ = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+    }
+    let text = std::fs::read_to_string(&out)
+        .map_err(|_| "the cable helper did not report back".to_string())?;
+    let _ = std::fs::remove_file(&out);
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    match v.get("error").and_then(|m| m.as_str()) {
+        Some(m) => Err(m.to_string()),
+        None => Ok(v["ok"].clone()),
+    }
+}
+
+pub fn create(names: &[String]) -> Res<Vec<Cable>> {
+    let mut args = vec!["create".to_string()];
+    args.extend(names.iter().cloned());
+    serde_json::from_value(elevated(&args)?).map_err(|e| e.to_string())
+}
+
+pub fn remove(instances: &[String]) -> Res<()> {
+    let mut args = vec!["remove".to_string()];
+    args.extend(instances.iter().cloned());
+    elevated(&args).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_keys() {
+        assert_eq!(friendly("Spotify"), "OpenPotato Spotify");
+        assert_eq!(friendly("A (b) / \"c\""), "OpenPotato A b  c");
+        assert_eq!(devnode_key(r"ROOT\MEDIA\0008"), "root#media#0008");
+        assert!(remove_device(r"USB\VID_1234\5").is_err()); // never touches other devices
+    }
+
+    /// Read-only on the live system.
+    #[test]
+    fn lists_cables() {
+        eprintln!("{:?}", list());
+    }
+}

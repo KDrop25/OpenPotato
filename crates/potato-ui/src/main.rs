@@ -11,6 +11,11 @@ use std::{
 use tauri::State;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+#[cfg(windows)]
+mod cables;
+#[cfg(windows)]
+#[allow(non_snake_case)] // COM method names
+mod defaults;
 mod discover;
 #[cfg(windows)]
 mod firewall;
@@ -220,6 +225,110 @@ fn unsupported() -> Cmd<()> {
     Err("not supported on this system yet".into())
 }
 
+// --- OpenPotato cables and Windows default devices (Windows) ---
+
+/// Create a cable named after `name` (one Windows admin prompt).
+#[cfg(windows)]
+#[tauri::command(async)]
+fn create_cable(name: String) -> Cmd<cables::Cable> {
+    cables::create(&[name])?
+        .pop()
+        .ok_or_else(|| "no cable was created".into())
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn remove_cable(instance: String) -> Cmd<()> {
+    cables::remove(&[instance])
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn list_op_cables() -> Vec<cables::Cable> {
+    cables::list()
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn set_default_playback(device: String) -> Cmd<()> {
+    defaults::set_default(defaults::PLAYBACK, &device)
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn set_default_recording(device: String) -> Cmd<()> {
+    defaults::set_default(defaults::RECORDING, &device)
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn restore_default_playback() -> Cmd<()> {
+    defaults::restore(defaults::PLAYBACK)
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn restore_default_recording() -> Cmd<()> {
+    defaults::restore(defaults::RECORDING)
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn default_status() -> defaults::Status {
+    defaults::status()
+}
+
+/// Start OpenPotato when the user signs in (HKCU Run key; no admin).
+#[cfg(windows)]
+mod autostart {
+    use std::{os::windows::process::CommandExt, process::Command};
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    const NO_WINDOW: u32 = 0x0800_0000;
+    fn reg(args: &[&str]) -> bool {
+        Command::new("reg")
+            .args(args)
+            .creation_flags(NO_WINDOW)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+    pub fn get() -> bool {
+        reg(&["query", KEY, "/v", "OpenPotato"])
+    }
+    pub fn set(on: bool) -> Result<(), String> {
+        let ok = if on {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cmd = format!("\"{}\"", exe.display());
+            reg(&[
+                "add",
+                KEY,
+                "/v",
+                "OpenPotato",
+                "/t",
+                "REG_SZ",
+                "/d",
+                &cmd,
+                "/f",
+            ])
+        } else {
+            !get() || reg(&["delete", KEY, "/v", "OpenPotato", "/f"])
+        };
+        ok.then_some(())
+            .ok_or_else(|| "could not change the sign-in setting".into())
+    }
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn get_autostart() -> bool {
+    autostart::get()
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn set_autostart(on: bool) -> Cmd<()> {
+    autostart::set(on)
+}
+
 // --- Global keyboard shortcuts ---
 
 #[derive(Serialize)]
@@ -314,6 +423,16 @@ fn publish_state(app: State<App>, state: Value) -> Cmd<()> {
 }
 
 fn main() {
+    // Helper modes (no window): cable work runs elevated; the uninstaller restores defaults.
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        match args.first().map(String::as_str) {
+            Some("--cable") => std::process::exit(cables::cli(&args[1..])),
+            Some("--restore-defaults") => std::process::exit(defaults::restore_all()),
+            _ => {}
+        }
+    }
     let events = Arc::new(remote::Events::default());
     let hotkeys: Arc<Mutex<HashMap<u32, String>>> = Arc::default();
     let discoverable = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -363,6 +482,26 @@ fn main() {
             adapters,
             peers,
             set_discoverable,
+            #[cfg(windows)]
+            create_cable,
+            #[cfg(windows)]
+            remove_cable,
+            #[cfg(windows)]
+            list_op_cables,
+            #[cfg(windows)]
+            set_default_playback,
+            #[cfg(windows)]
+            set_default_recording,
+            #[cfg(windows)]
+            restore_default_playback,
+            #[cfg(windows)]
+            restore_default_recording,
+            #[cfg(windows)]
+            default_status,
+            #[cfg(windows)]
+            get_autostart,
+            #[cfg(windows)]
+            set_autostart,
             #[cfg(windows)]
             firewall_status,
             #[cfg(windows)]

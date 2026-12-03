@@ -52,7 +52,7 @@ function stripSub(i) {
 }
 function busSub(b) {
   const k = busKind(b);
-  if (k === "network") return `To ${netOut(b)[0]?.to ?? "nowhere yet"}`;
+  if (k === "network") { const to = netOut(b)[0]?.to; return !to ? "Network: no address yet" : busName(b) === to ? "Network" : `Network: ${to}`; }
   if (k === "device" && bMeta(b).name) return shortDev(preset.outputs[b]) || "No device";
   return OUT_KIND[k][1];
 }
@@ -162,7 +162,12 @@ function drawEasyMeters() {
 
 // ---------- Card menu ----------
 const menu = $("#e-menu");
-let menuFor = null, menuClosed = { at: 0, btn: null };
+let menuFor = null, menuClosed = null;
+// Pressing the burger of the open menu light-dismisses it; remember that so the click that
+// follows does not open it again.
+document.addEventListener("pointerdown", (e) => {
+  menuClosed = menu.matches(":popover-open") && e.target.closest("[data-menu]") === menuFor?.btn ? menuFor.btn : null;
+}, true);
 
 function openMenu(btn) {
   const [kind, n] = btn.dataset.menu.split("-"), i = +n;
@@ -181,7 +186,6 @@ function openMenu(btn) {
 menu.addEventListener("toggle", (e) => {
   if (e.newState !== "closed" || !menuFor) return;
   menuFor.btn.setAttribute("aria-expanded", "false");
-  menuClosed = { at: performance.now(), btn: menuFor.btn };
   if (document.activeElement === document.body) menuFor.btn.focus(); // Esc: back to the burger
 });
 menu.addEventListener("keydown", (e) => {
@@ -281,6 +285,8 @@ function confirmStep(title, back, text, act, button) {
   openDlg(title, `${backBtn(back)}<p>${text}</p>${NOTE}<div class="dlg-actions"><button class="btn primary" data-act="${act}">${button}</button></div>`, `[data-act="${act}"]`);
 }
 
+const desktopStep = () => confirmStep("Add desktop audio", "add-in", "OpenPotato becomes your PC's sound output, so everything the PC plays comes in here and you mix it like any input. Your previous output is remembered and comes back when you remove this.", "pick-desktop", "Add desktop audio");
+
 function netInStep() {
   openDlg("Add a network stream", `${backBtn("add-in")}
     <section class="stack"><div class="row"><h3>Streams arriving here</h3><span class="spacer"></span><button class="btn sm" data-act="net-scan">${icon("radar")}<span>Find</span></button></div><div id="e-heard" class="heard"></div></section>
@@ -314,7 +320,7 @@ function drawFound(box, list, what, empty) {
   const btn = { heard: "Add", "peer-in": "Listen to this PC", "peer-out": "Send here", "peer-fill": "Use" }[what];
   b.innerHTML = list.length ? list.map((x, k) => `<div class="heard-item"><div><strong>${esc(x.name || "(unnamed)")}</strong><br>
       <span class="mono muted">${esc(what === "heard" ? `${x.from} → :${x.port} · ${x.channels} ch` : `${x.ip} · ${x.app} ${x.version}`)}</span></div>
-      <button class="btn sm" data-act="pick-${what}" data-v="${k}">${btn}</button></div>`).join("") : `<p class="muted">${esc(empty)}</p>`;
+      <button type="button" class="btn sm" data-act="pick-${what}" data-v="${k}">${btn}</button></div>`).join("") : `<p class="muted">${esc(empty)}</p>`;
 }
 
 async function find(btn, cmd, args, box, what, empty) {
@@ -500,7 +506,7 @@ function busSelectHTML(b) {
 // Kind badge for console card headers (nothing for plain devices).
 function kindBadge(kind, i) {
   const k = kind === "strip" ? stripKind(i) : busKind(i);
-  if (k === "device" || (kind === "strip" ? !stripUsed(i) : !busUsed(i))) return "";
+  if (k === "device" || (kind === "strip" ? !stripUsed(i) : !busUsed(i) || k === "network")) return ""; // network buses already show the VBAN tag
   const [ic, text] = (kind === "strip" ? IN_KIND : OUT_KIND)[k];
   return `<span class="kind" title="${esc(text)}">${icon(ic)}<span class="vh">${esc(text)}</span></span>`;
 }
@@ -571,7 +577,7 @@ $("#view-easy").addEventListener("click", (e) => {
   const t = e.target.closest("button");
   if (!t) return;
   if (t.dataset.menu) {
-    if (menuClosed.btn === t && performance.now() - menuClosed.at < 300) return; // this click just closed it
+    if (menuClosed === t) { menuClosed = null; return; } // this press closed its own menu
     openMenu(t);
   } else if (t.dataset.netsw !== undefined) toggleSend(+t.dataset.netsw);
 });

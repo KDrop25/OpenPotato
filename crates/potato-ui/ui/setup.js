@@ -110,6 +110,7 @@ async function openSetup() {
   suStep = 0;
   suSecond = false;
   suUsed = [usedStrips(), usedBuses()];
+  suPc = { state: "", note: "", auto: true };
   $("#setup").returnValue = "";
   suEnd.mode = mode;
   suEnd.start = running;
@@ -123,6 +124,33 @@ async function openSetup() {
   openDialog($("#setup"));
   $("#su-h").focus();
   suMeter();
+}
+
+// Each half is committed as soon as Windows accepts it, so a refusal halfway never leaves
+// PC sound switched to OpenPotato without the Desktop audio input that receives it.
+async function suMakeDefault() {
+  const note = (state, text) => { suPc.state = state; suPc.note = text; renderSetup(false); $("#su-pc").focus(); };
+  note("busy", "Creating OpenPotato's sound devices. Approve the Windows prompts…");
+  try {
+    if (!preset.strip_meta.some((m) => m.kind === "desktop")) {
+      const c = await ensureCable(DESKTOP), i = freeSlot(stripUsed, true);
+      await invoke("set_default_playback", { device: c.playback });
+      if (i !== undefined) putStrip(i, c.capture, { kind: "desktop", name: "Desktop audio" });
+      save();
+    }
+    if (!preset.bus_meta.some((m) => m.kind === "apps")) {
+      const c = await ensureCable(MIC), b = freeSlot(busUsed, true);
+      await invoke("set_default_recording", { device: c.capture });
+      if (b !== undefined) putBus(b, c.playback, { kind: "apps", name: "To apps" });
+      save();
+    }
+  } catch (e) {
+    toast(`${DRIVER_NOTE} (${e})`, { kind: "err" });
+    return note("err", `${DRIVER_NOTE} ${e}`);
+  }
+  try { await invoke("set_autostart", { on: suPc.auto }); }
+  catch (e) { toast(`Couldn't change start at sign-in: ${e}`, { kind: "err" }); }
+  note("done", "Done. PC sound now runs through OpenPotato, and apps hear your mix as OpenPotato Mic.");
 }
 
 $("#su-back").addEventListener("click", () => goStep(suStep - 1));
@@ -142,7 +170,10 @@ $("#setup").addEventListener("change", async (e) => {
     preset.outputs[t.id === "su-out" ? 0 : 1] = t.value || null;
     save();
   } else if (t.id === "su-b1") suEnd.sendB1 = t.checked;
-  else if (t.id === "su-remote") { await setRemote(t.checked); renderSetup(false); $("#su-remote").focus(); }
+  else if (t.id === "su-auto") {
+    suPc.auto = t.checked;
+    if (suPc.state === "done") invoke("set_autostart", { on: t.checked }).catch((err) => toast(`Couldn't change start at sign-in: ${err}`, { kind: "err" }));
+  } else if (t.id === "su-remote") { await setRemote(t.checked); renderSetup(false); $("#su-remote").focus(); }
   else if (t.id === "su-hk") { hk.enabled = t.checked; applyHotkeys(); }
   else if (t.id === "su-vol") {
     const clash = t.checked && hk.binds.some((b) => b.accel in VOL_KEYS);
@@ -159,6 +190,7 @@ $("#setup").addEventListener("click", async (e) => {
   const t = e.target.closest("button");
   if (!t) return;
   if (t.id === "su-test") suTesting ? (await stopTest(), renderSetup(false), $("#su-test")?.focus()) : startTest();
+  else if (t.id === "su-pc") suMakeDefault();
   else if (t.id === "su-add2") { suSecond = true; renderSetup(false); $("#su-out2").focus(); }
   else if (t.id === "su-cables") {
     try {

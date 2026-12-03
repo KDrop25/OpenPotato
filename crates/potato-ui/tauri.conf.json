@@ -3,11 +3,41 @@
   "productName": "OpenPotato",
   "version": "0.1.0",
   "identifier": "dev.openpotato.app",
-  "build": { "frontendDist": "ui" },
+  "build": {
+    "frontendDist": "ui"
+  },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "title": "OpenPotato", "width": 1180, "height": 800, "minWidth": 900 }],
-    "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'" }
+    "windows": [
+      {
+        "title": "OpenPotato",
+        "width": 1180,
+        "height": 800,
+        "minWidth": 900
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'"
+    }
   },
-  "bundle": { "active": false }
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "shortDescription": "Open-source virtual audio mixer",
+    "longDescription": "Clean-room virtual audio mixer: strips, buses, routing matrix, DSP and VBAN.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
 }

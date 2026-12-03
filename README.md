@@ -53,5 +53,8 @@ Built from public specs and our own design only. See `docs/clean-room.md` and `C
 
 ## License
 
-Undecided. The placeholder in `Cargo.toml` says `MIT OR Apache-2.0`, and there is no LICENSE file yet. The
-project name is also a working name (see `docs/clean-room.md`). Both need deciding before any public release.
+The app (everything outside `driver/`) is licensed under either of
+[Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
+The Windows driver in `driver/` is a modified Microsoft sample under MS-PL; see `driver/NOTICE`.
+
+"OpenPotato" is a working name; a trademark check is needed before any public release.

@@ -11,10 +11,11 @@ const GAIN: f64 = 0.002;
 /// Smoothing of the measured fill, per callback.
 const SMOOTH: f64 = 0.05;
 
-pub struct Resampler {
+/// Resamples frames of `C` channels.
+pub struct Resampler<const C: usize> {
     nominal: f64,
     pos: f64,
-    h: [f32; 4],
+    h: [[f32; 4]; C],
     fill: f64,
     target: f64,
     adaptive: bool,
@@ -27,14 +28,14 @@ fn hermite(h: &[f32; 4], t: f32) -> f32 {
     ((c3 * t + c2) * t + c1) * t + h[1]
 }
 
-impl Resampler {
+impl<const C: usize> Resampler<C> {
     /// `nominal`: source samples per produced sample (source rate / produced rate).
     /// `target`: ring fill (samples) to hold when `adaptive`.
     pub fn new(nominal: f64, target: usize, adaptive: bool) -> Self {
         Resampler {
             nominal,
             pos: 0.0,
-            h: [0.0; 4],
+            h: [[0.0; 4]; C],
             fill: target as f64,
             target: target as f64,
             adaptive,
@@ -57,24 +58,34 @@ impl Resampler {
         self.nominal * (1.0 + (err * GAIN).clamp(-MAX_CORR, MAX_CORR))
     }
 
-    /// Push one source sample; `out` receives the produced samples now due (0 or more).
-    pub fn push(&mut self, x: f32, mut out: impl FnMut(f32)) {
-        self.h = [self.h[1], self.h[2], self.h[3], x];
+    fn shift(&mut self, frame: [f32; C]) {
+        for (h, x) in self.h.iter_mut().zip(frame) {
+            *h = [h[1], h[2], h[3], x];
+        }
+    }
+
+    fn at(&self, t: f32) -> [f32; C] {
+        std::array::from_fn(|c| hermite(&self.h[c], t))
+    }
+
+    /// Push one source frame; `out` receives the produced frames now due (0 or more).
+    pub fn push(&mut self, frame: [f32; C], mut out: impl FnMut([f32; C])) {
+        self.shift(frame);
         let step = self.step();
         while self.pos < 1.0 {
-            out(hermite(&self.h, self.pos as f32));
+            out(self.at(self.pos as f32));
             self.pos += step;
         }
         self.pos -= 1.0;
     }
 
-    /// Produce one sample, pulling source samples as needed.
-    pub fn pull(&mut self, mut src: impl FnMut() -> f32) -> f32 {
+    /// Produce one frame, pulling source frames as needed.
+    pub fn pull(&mut self, mut src: impl FnMut() -> [f32; C]) -> [f32; C] {
         while self.pos >= 1.0 {
-            self.h = [self.h[1], self.h[2], self.h[3], src()];
+            self.shift(src());
             self.pos -= 1.0;
         }
-        let y = hermite(&self.h, self.pos as f32);
+        let y = self.at(self.pos as f32);
         self.pos += self.step();
         y
     }
@@ -86,10 +97,10 @@ mod tests {
 
     #[test]
     fn unity_is_passthrough() {
-        let mut r = Resampler::new(1.0, 100, false);
+        let mut r = Resampler::<1>::new(1.0, 100, false);
         let mut got = vec![];
         for k in 0..10 {
-            r.push(k as f32, |y| got.push(y));
+            r.push([k as f32], |[y]| got.push(y));
         }
         assert_eq!(got, [0., 0., 0., 1., 2., 3., 4., 5., 6., 7.]); // 2-sample delay
     }
@@ -97,13 +108,14 @@ mod tests {
     #[test]
     fn converts_rate_and_keeps_a_sine() {
         // 1 kHz at 44.1 kHz -> 48 kHz: right count, same tone.
-        let mut r = Resampler::new(44_100.0 / 48_000.0, 100, false);
+        let mut r = Resampler::<2>::new(44_100.0 / 48_000.0, 100, false);
         let mut got = vec![];
         for k in 0..44_100 {
-            r.push(
-                (2.0 * std::f32::consts::PI * 1000.0 * k as f32 / 44_100.0).sin(),
-                |y| got.push(y),
-            );
+            let x = (2.0 * std::f32::consts::PI * 1000.0 * k as f32 / 44_100.0).sin();
+            r.push([x, -x], |[y, z]| {
+                assert_eq!(y, -z); // channels stay independent
+                got.push(y)
+            });
         }
         assert!((got.len() as i64 - 48_000).abs() <= 2, "{}", got.len());
         let err = got[1000..47_000]
@@ -122,7 +134,7 @@ mod tests {
     #[test]
     fn tracks_drift_on_an_output() {
         let target = 1440;
-        let mut r = Resampler::new(48_000.0 / 44_100.0, target, true);
+        let mut r = Resampler::<4>::new(48_000.0 / 44_100.0, target, true);
         let (mut ring, mut produced, mut consumed) = (target as f64, 0.0f64, 0.0f64);
         let (mut lo, mut hi) = (f64::MAX, 0.0f64);
         let period = 441; // device asks for 10 ms at a time
@@ -138,7 +150,7 @@ mod tests {
                 r.pull(|| {
                     ring -= 1.0;
                     consumed += 1.0;
-                    0.0
+                    [0.0; 4]
                 });
             }
             if cb > 3000 {

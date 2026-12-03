@@ -402,7 +402,13 @@ mod tests {
     fn routes_and_controls_a_test_process() {
         let pid: u32 = std::env::var("OP_TEST_PID").unwrap().parse().unwrap();
         let dev = std::env::var("OP_TEST_DEVICE").unwrap();
-        let find = || apps().unwrap().into_iter().find(|a| a.pid == pid).expect("test app has a session");
+        let find = || {
+            apps()
+                .unwrap()
+                .into_iter()
+                .find(|a| a.pid == pid)
+                .expect("test app has a session")
+        };
         set_volume(pid, 0.25).unwrap();
         set_mute(pid, true).unwrap();
         set_device(pid, Some(&dev)).unwrap();

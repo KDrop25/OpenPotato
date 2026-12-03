@@ -1,1 +1,283 @@
-<!doctype html><meta charset="utf-8"><title>OpenPotato remote</title><p>Remote page is being built.</p>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1013" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2f0eb" media="(prefers-color-scheme: light)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="OpenPotato">
+<title>OpenPotato remote</title>
+<style>
+:root {
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
+  --r-md: 10px; --r-lg: 16px; --r-pill: 999px;
+  color-scheme: dark;
+  --bg: #0e1013; --surface: #16191e; --surface-2: #1d2128; --line: #2a2f37; --line-strong: #3b424d;
+  --text: #ebe8e1; --text-2: #a9adb4; --text-3: #8a8f98;
+  --accent: #3fbfae; --accent-ink: #03211c; --accent-soft: rgba(63, 191, 174, .14);
+  --mute: #ef6b5b; --mute-ink: #2b0905; --ok: #4fcf78; --warn: #f2b84b; --meter-off: #1f242b;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f2f0eb; --surface: #fbfaf7; --surface-2: #efece6; --line: #dcd8cf; --line-strong: #c3beb2;
+    --text: #1a1c20; --text-2: #4b5058; --text-3: #62676f;
+    --accent: #0c7569; --accent-ink: #fff; --accent-soft: rgba(12, 117, 105, .11);
+    --mute: #bd3424; --mute-ink: #fff; --ok: #23a455; --warn: #d08a12; --meter-off: #e3dfd6;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 var(--font); -webkit-tap-highlight-color: transparent;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+h1, h2, p { margin: 0; }
+h2 { font-size: 14px; font-weight: 600; color: var(--text-2); margin: var(--s5) 0 var(--s2); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wrap { max-width: 560px; margin: 0 auto; padding: var(--s3) var(--s4) var(--s5); }
+header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--s3); padding: calc(var(--s3) + env(safe-area-inset-top)) var(--s4) var(--s3);
+  background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 18px; font-weight: 650; flex: 1; }
+.conn { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.conn[data-s="ok"] .dot { background: var(--ok); }
+.conn[data-s="lost"] .dot { background: var(--warn); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s4); }
+.stack { display: grid; gap: var(--s2); }
+button { font: inherit; color: inherit; }
+.power { display: flex; align-items: center; gap: var(--s4); width: 100%; min-height: 72px; padding: var(--s3) var(--s4); margin-top: var(--s3);
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-lg); cursor: pointer; text-align: left; }
+.power strong { display: block; font-size: 20px; }
+.power small { color: var(--text-2); font-size: 14px; }
+.knob { position: relative; width: 60px; height: 34px; flex: none; border-radius: var(--r-pill); background: var(--line-strong); transition: background-color .2s; }
+.knob::after { content: ""; position: absolute; top: 4px; left: 4px; width: 26px; height: 26px; border-radius: 50%; background: var(--text); transition: transform .2s; }
+.power[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.power[aria-pressed="true"] .knob { background: var(--accent); }
+.power[aria-pressed="true"] .knob::after { transform: translateX(26px); background: var(--accent-ink); }
+.media { display: grid; gap: var(--s3); }
+.media .meta { display: grid; min-width: 0; }
+.media strong { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media span { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media small { color: var(--text-3); font-size: 14px; }
+.ctl { display: flex; justify-content: center; align-items: center; gap: var(--s5); }
+.round { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--surface-2); cursor: pointer; }
+.round.big { width: 72px; height: 72px; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.round svg { width: 26px; height: 26px; fill: currentColor; }
+.ch { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s3); align-items: center; }
+.ch + .ch { border-top: 1px solid var(--line); padding-top: var(--s3); margin-top: var(--s3); }
+.ch .name { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
+.ch .name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch .name small { color: var(--text-3); font-size: 14px; white-space: nowrap; }
+.ch output { font: 14px ui-monospace, Menlo, Consolas, monospace; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.mute { min-width: 72px; min-height: 48px; padding: 0 var(--s3); font-weight: 600; font-size: 15px; border-radius: var(--r-md); border: 1px solid var(--line-strong); background: var(--surface-2); cursor: pointer; }
+.mute[aria-pressed="true"] { background: var(--mute); border-color: var(--mute); color: var(--mute-ink); }
+.lvl { grid-column: 1 / -1; height: 6px; border-radius: 3px; overflow: hidden; background: var(--meter-off); }
+.lvl i { display: block; height: 100%; clip-path: inset(0 calc(100% - var(--l, 0) * 100%) 0 0); background: linear-gradient(to right, var(--ok) 0 76%, var(--warn) 76%); }
+input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 48px; margin: 0; background: transparent; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--line-strong); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -11px; border-radius: 50%; background: var(--text); border: 4px solid var(--surface); box-shadow: 0 0 0 1px var(--line-strong); }
+input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; background: var(--line-strong); }
+input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: var(--text); border: 4px solid var(--surface); }
+.empty { margin: 0; color: var(--text-2); font-size: 15px; }
+#media .empty { padding: var(--s4); border: 1px dashed var(--line-strong); border-radius: var(--r-lg); }
+.banner { margin-top: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--warn); font-size: 15px; }
+.lock { display: grid; place-items: center; min-height: 70vh; text-align: center; }
+.lock strong { font-size: 20px; }
+.lock p { color: var(--text-2); max-width: 32ch; }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="prev" viewBox="0 0 24 24"><path d="M18 6v12L9.5 12z"/><rect x="5.5" y="6" width="2" height="12" rx="1"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="M6 6v12l8.5-6z"/><rect x="16.5" y="6" width="2" height="12" rx="1"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><rect x="6.5" y="5.5" width="4" height="13" rx="1"/><rect x="13.5" y="5.5" width="4" height="13" rx="1"/></symbol>
+</defs></svg>
+<header><h1>OpenPotato</h1><span class="conn" id="conn" role="status" data-s="wait"><i class="dot" aria-hidden="true"></i><span id="conn-text">Connecting…</span></span></header>
+<main class="wrap" id="app">
+  <div class="banner" id="lost" hidden>Disconnected, retrying… Check that the PC is on and on the same Wi-Fi.</div>
+  <button class="power" id="power" aria-pressed="false" hidden><span class="knob" aria-hidden="true"></span><span><strong id="power-text">Audio is off</strong><small>Tap to turn the mixer on or off</small></span></button>
+  <section aria-labelledby="h-media"><h2 id="h-media">Now playing</h2><div class="stack" id="media"></div></section>
+  <section aria-labelledby="h-in" id="sec-in" hidden><h2 id="h-in">Inputs</h2><div class="card" id="ins"></div></section>
+  <section aria-labelledby="h-out" id="sec-out" hidden><h2 id="h-out">Outputs</h2><div class="card" id="outs"></div></section>
+  <section aria-labelledby="h-apps"><h2 id="h-apps">Apps</h2><div class="card" id="apps"></div></section>
+</main>
+<main class="wrap lock" id="locked" hidden>
+  <div class="stack"><strong>This link no longer works</strong><p>Open the link from the QR code again. You'll find it in OpenPotato under Phone remote.</p></div>
+</main>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const ico = (n) => `<svg aria-hidden="true"><use href="#${n}"/></svg>`;
+
+// The token comes from the QR link (?t=...) and is kept for later visits.
+let token = new URLSearchParams(location.search).get("t");
+try { if (token) localStorage.setItem("op.token", token); else token = localStorage.getItem("op.token"); } catch { /* private mode */ }
+
+let state = null, locked = false, fails = 0, pollT;
+const touched = new Map(); // control id -> time of the last local change; server values wait 1.5 s
+
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body ? "POST" : "GET", cache: "no-store",
+    headers: { "X-Token": token ?? "", ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401) { lock(); throw new Error("unauthorized"); }
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.status === 204 ? null : r.json();
+}
+const act = (a) => api("/api/action", a).catch(() => {});
+
+function lock() {
+  locked = true;
+  $("#app").hidden = true;
+  $("#locked").hidden = false;
+  $("#conn").dataset.s = "lost";
+  $("#conn-text").textContent = "Not allowed";
+}
+
+function setConn(ok) {
+  $("#conn").dataset.s = ok ? "ok" : "lost";
+  $("#conn-text").textContent = ok ? "Connected" : "Disconnected, retrying";
+  $("#lost").hidden = ok;
+}
+
+// Rebuild a list only when its shape changes; otherwise update values in place so a
+// slider under a finger is never replaced.
+const shapes = {};
+function list(box, key, items, row, update, empty) {
+  const sig = JSON.stringify(items.map((x) => [x.key, x.name, x.label, x.app]));
+  if (shapes[key] !== sig) {
+    shapes[key] = sig;
+    box.innerHTML = items.length ? items.map(row).join("") : `<p class="empty">${empty}</p>`;
+  }
+  items.forEach(update);
+}
+const dragging = (id) => document.activeElement?.id === id && document.activeElement.type === "range" && Date.now() - (touched.get(id) ?? 0) < 4000;
+const fresh = (id) => Date.now() - (touched.get(id) ?? 0) > 1500 && !dragging(id);
+
+const dbText = (db) => (db <= -60 ? "−∞ dB" : `${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`);
+const row = (c, min, max, step, tag) => `<div class="ch">
+  <div class="name"><strong>${esc(c.name)}</strong>${tag ? `<small>${esc(tag)}</small>` : ""}</div>
+  <output id="${c.key}-o"></output>
+  <label class="vh" for="${c.key}-v">${esc(c.name)} volume</label>
+  <input type="range" id="${c.key}-v" min="${min}" max="${max}" step="${step}" data-k="${c.key}">
+  <button class="mute" id="${c.key}-m" data-k="${c.key}" aria-label="Mute ${esc(c.name)}">Mute</button>
+  <div class="lvl" aria-hidden="true"><i id="${c.key}-l"></i></div></div>`;
+const chRow = (c) => row(c, -60, 6, 0.5, c.name !== c.label ? c.label : "");
+const appRow = (a) => row(a, 0, 100, 1, a.music ? "Music" : "");
+
+function update(c, value, text, muted, level) {
+  const v = $(`#${c.key}-v`);
+  if (fresh(v.id)) v.value = value;
+  v.setAttribute("aria-valuetext", text(+v.value));
+  $(`#${c.key}-o`).textContent = text(+v.value);
+  if (fresh(`${c.key}-m`)) $(`#${c.key}-m`).setAttribute("aria-pressed", String(muted));
+  $(`#${c.key}-l`).style.setProperty("--l", Math.min(1, Math.max(0, level)));
+}
+const chUpdate = (c) => update(c, c.db, dbText, c.mute, c.level ?? 0);
+const peakFrac = (p) => (p > 0.001 ? (20 * Math.log10(p) + 60) / 63 : 0);
+const appUpdate = (a) => update(a, Math.round(a.volume * 100), (v) => `${v}%`, a.muted, peakFrac(a.peak));
+
+const mediaRow = (m) => `<div class="card media">
+  <div class="meta"><strong id="${m.key}-t"></strong><span id="${m.key}-a"></span><small>${esc(m.app)}</small></div>
+  <div class="ctl" role="group" aria-label="Playback">
+    <button class="round" data-media="${m.key}" data-cmd="prev" aria-label="Previous">${ico("prev")}</button>
+    <button class="round big" id="${m.key}-p" data-media="${m.key}" data-cmd="play_pause"></button>
+    <button class="round" data-media="${m.key}" data-cmd="next" aria-label="Next">${ico("next")}</button></div></div>`;
+function mediaUpdate(m) {
+  $(`#${m.key}-t`).textContent = m.title || "Unknown title";
+  $(`#${m.key}-a`).textContent = m.artist || "Unknown artist";
+  const p = $(`#${m.key}-p`);
+  if (p.getAttribute("aria-label") !== (m.playing ? "Pause" : "Play")) {
+    p.setAttribute("aria-label", m.playing ? "Pause" : "Play");
+    p.innerHTML = ico(m.playing ? "pause" : "play");
+  }
+}
+
+let mediaItems = [];
+function render(s) {
+  const mx = s.mixer;
+  $("#power").hidden = $("#sec-in").hidden = $("#sec-out").hidden = !mx;
+  if (mx) {
+    if (fresh("power")) {
+      $("#power").setAttribute("aria-pressed", String(mx.running));
+      $("#power-text").textContent = mx.running ? "Audio is on" : "Audio is off";
+    }
+    const chans = (arr, kind) => (arr ?? []).map((c) => ({ ...c, kind, key: `${kind}${c.i}` }));
+    list($("#ins"), "ins", chans(mx.strips, "strip"), chRow, chUpdate, "No inputs are in use.");
+    list($("#outs"), "outs", chans(mx.buses, "bus"), chRow, chUpdate, "No outputs are in use.");
+  }
+  mediaItems = (s.media ?? []).slice(0, 3).map((m, k) => ({ ...m, key: `m${k}` }));
+  list($("#media"), "media", mediaItems, mediaRow, mediaUpdate, "Nothing is playing.");
+  list($("#apps"), "apps", (s.apps ?? []).map((a) => ({ ...a, key: `a${a.pid}` })), appRow, appUpdate, "No apps are playing sound.");
+}
+
+async function poll() {
+  clearTimeout(pollT);
+  if (locked) return;
+  try {
+    state = await api("/api/state");
+    fails = 0;
+    setConn(true);
+    render(state);
+  } catch {
+    if (locked) return;
+    if (++fails >= 2) setConn(false);
+  }
+  pollT = setTimeout(poll, document.hidden ? 3000 : 500);
+}
+
+// ---------- Input ----------
+function target(k) {
+  if (k.startsWith("a")) return { app: state?.apps?.find((a) => `a${a.pid}` === k) };
+  const m = k.match(/^(strip|bus)(\d)$/);
+  return m ? { kind: m[1], i: +m[2] } : {};
+}
+const lastSent = new Map();
+function sendLevel(el, final) {
+  const k = el.dataset.k, now = Date.now(), t = target(k);
+  touched.set(el.id, now);
+  $(`#${k}-o`).textContent = t.app ? `${el.value}%` : dbText(+el.value);
+  if (!final && now - (lastSent.get(k) ?? 0) < 80) return; // ponytail: plain throttle; the change event sends the final value
+  lastSent.set(k, now);
+  if (t.app) act({ type: "app_volume", pid: t.app.pid, volume: +el.value / 100 });
+  else if (t.kind) act({ type: `${t.kind}_gain`, i: t.i, db: +el.value });
+}
+document.addEventListener("input", (e) => { if (e.target.dataset.k) sendLevel(e.target, false); });
+document.addEventListener("change", (e) => { if (e.target.dataset.k) sendLevel(e.target, true); });
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.id === "power") {
+    const on = b.getAttribute("aria-pressed") !== "true";
+    b.setAttribute("aria-pressed", String(on));
+    touched.set("power", Date.now());
+    $("#power-text").textContent = on ? "Audio is on" : "Audio is off";
+    act({ type: "audio", on });
+  } else if (b.dataset.media) {
+    const m = mediaItems.find((x) => x.key === b.dataset.media);
+    if (m) act({ type: "media", id: m.id, cmd: b.dataset.cmd });
+  } else if (b.classList.contains("mute")) {
+    const on = b.getAttribute("aria-pressed") !== "true";
+    b.setAttribute("aria-pressed", String(on));
+    touched.set(b.id, Date.now());
+    const t = target(b.dataset.k);
+    if (t.app) act({ type: "app_mute", pid: t.app.pid, muted: on });
+    else if (t.kind) act({ type: `${t.kind}_mute`, i: t.i, on });
+  }
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
+if (!token) lock(); else poll();
+</script>
+</body>
+</html>

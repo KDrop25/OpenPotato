@@ -85,12 +85,21 @@ fn same(a: &str, b: &str) -> bool {
 fn qr(url: &str) -> Result<String, String> {
     use qrcode::render::svg;
     let code = qrcode::QrCode::new(url.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(code
+    let (w, h) = code
+        .render::<char>()
+        .quiet_zone(true)
+        .module_dimensions(1, 1)
+        .build()
+        .lines()
+        .fold((0, 0), |(_, h), l| (l.chars().count(), h + 1));
+    let svg = code
         .render::<svg::Color>()
-        .min_dimensions(220, 220)
+        .module_dimensions(1, 1)
         .dark_color(svg::Color("#000000"))
         .light_color(svg::Color("#ffffff"))
-        .build())
+        .build();
+    // A viewBox lets the UI scale the code with CSS.
+    Ok(svg.replacen("<svg ", &format!("<svg viewBox=\"0 0 {w} {h}\" "), 1))
 }
 
 /// `bind`: adapter address to serve on (0.0.0.0 = all; the QR code then shows the default one).
@@ -299,7 +308,7 @@ mod tests {
         .unwrap();
         let tok = r.url.split("t=").nth(1).unwrap().to_string();
         assert_eq!(tok.len(), 32);
-        assert!(r.qr_svg.starts_with("<?xml") || r.qr_svg.contains("<svg"));
+        assert!(r.qr_svg.contains("<svg viewBox=\"0 0 "));
 
         assert_eq!(call(port, "GET", "/", None, "").0, 200);
         assert_eq!(call(port, "GET", "/api/state", None, "").0, 401);

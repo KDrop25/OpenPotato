@@ -107,6 +107,8 @@ struct Status {
     rate: u32,
     /// This PC's LAN address, for other machines to send streams to.
     local_ip: Option<String>,
+    /// This PC's name, used to name outgoing streams.
+    host_name: String,
     net: Vec<NetStat>,
     heard: Vec<Heard>,
 }
@@ -120,6 +122,7 @@ fn status(app: State<App>) -> Cmd<Status> {
         running: eng.is_some(),
         rate: eng.as_ref().map_or(0, Engine::rate),
         local_ip,
+        host_name: discover::host_name(),
         net: eng.as_ref().map_or_else(Vec::new, Engine::net_stats),
         heard: eng.as_ref().map_or_else(Vec::new, Engine::heard),
     })

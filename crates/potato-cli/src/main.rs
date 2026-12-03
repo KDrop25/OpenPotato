@@ -1,10 +1,11 @@
 //! Headless driver: list devices, run a preset, or send a VBAN test tone.
 //!   potato-cli devices
+//!   potato-cli cables
 //!   potato-cli preset-template > preset.json
 //!   potato-cli run preset.json
-//!   potato-cli vban-tone <ip:port> <stream-name>
+//!   potato-cli vban-tone <ip:port> <stream-name> [sample-rate]
 use potato_core::Preset;
-use potato_io::{list_devices, Engine, Shared};
+use potato_io::{find_cables, list_devices, Engine, Shared};
 use std::{error::Error, fs, net::UdpSocket, sync::Arc, thread, time::Duration};
 
 type Res<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -13,6 +14,7 @@ fn main() -> Res<()> {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("devices") => println!("{}", serde_json::to_string_pretty(&list_devices()?)?),
+        Some("cables") => println!("{}", serde_json::to_string_pretty(&find_cables(&list_devices()?))?),
         Some("preset-template") => {
             println!("{}", serde_json::to_string_pretty(&Preset::default())?)
         }
@@ -31,14 +33,15 @@ fn main() -> Res<()> {
         Some("vban-tone") => {
             let to = args
                 .get(2)
-                .ok_or("usage: potato-cli vban-tone <ip:port> <name>")?;
+                .ok_or("usage: potato-cli vban-tone <ip:port> <name> [rate]")?;
             let name = args
                 .get(3)
-                .ok_or("usage: potato-cli vban-tone <ip:port> <name>")?;
-            vban_tone(to, name)?;
+                .ok_or("usage: potato-cli vban-tone <ip:port> <name> [rate]")?;
+            let rate = args.get(4).map(|r| r.parse()).transpose()?.unwrap_or(48_000);
+            vban_tone(to, name, rate)?;
         }
         _ => eprintln!(
-            "usage: potato-cli devices | preset-template | run <file> | vban-tone <ip:port> <name>"
+            "usage: potato-cli devices | cables | preset-template | run <file> | vban-tone <ip:port> <name> [rate]"
         ),
     }
     Ok(())
@@ -48,16 +51,17 @@ fn round<const N: usize>(v: &[f32; N]) -> Vec<String> {
     v.iter().map(|x| format!("{x:.2}")).collect()
 }
 
-/// Send 3 s of a 1 kHz tone as VBAN float32 @ 48 kHz, mono, 256 frames per packet.
-fn vban_tone(to: &str, name: &str) -> Res<()> {
+/// Send 3 s of a 1 kHz tone as VBAN float32, mono, 256 frames per packet.
+/// The rate must match the receiving session's rate (it does not resample).
+fn vban_tone(to: &str, name: &str, rate: u32) -> Res<()> {
     use potato_vban::{max_frames, send, Packet};
     let sock = UdpSocket::bind("0.0.0.0:0")?;
     let to = to.parse()?;
-    let rate = 48_000u32;
     let total = rate as usize * 3;
     let mut counter = 0u32;
     let mut phase = 0usize;
     let mut sent = 0;
+    let start = std::time::Instant::now();
     while sent < total {
         let frames = max_frames(1).min(total - sent);
         let samples: Vec<f32> = (0..frames)
@@ -80,7 +84,12 @@ fn vban_tone(to: &str, name: &str) -> Res<()> {
         counter = counter.wrapping_add(1);
         phase += frames;
         sent += frames;
-        thread::sleep(Duration::from_secs_f64(frames as f64 / rate as f64));
+        // Pace against an absolute deadline: an oversleep (Windows timers are coarse) is made up
+        // on the next packet instead of slowing the whole stream down.
+        let due = start + Duration::from_secs_f64(sent as f64 / rate as f64);
+        if let Some(wait) = due.checked_duration_since(std::time::Instant::now()) {
+            thread::sleep(wait);
+        }
     }
     Ok(())
 }

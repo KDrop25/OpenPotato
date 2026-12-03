@@ -22,10 +22,11 @@ is derived from VB-Audio binaries, drivers, or copied code.
 
 ## Threads and buffers
 
-- Device callbacks only move samples between the device and a `ringbuf` (4096 frames).
+- Device callbacks only move samples between the device and a `ringbuf` (16384 frames; latency is set by the gating, not the ring size).
 - One `potato-mixer` thread pulls one `BLOCK` (256 frames) per active input, mixes with a copy of the graph, and pushes one block per active output.
-- Mixing is gated: inputs are read only when a full block is queued, and outputs are filled only while they hold fewer than 1024 frames (about 21 ms). This bounds latency.
-- An input still short of a full block 20 ms after the others is marked stale and played as silence (not drained) until it holds a full block again. One dead device or network stream cannot freeze the mix.
+- Mixing is gated: inputs are read only when a full block is queued, and outputs are filled only while they hold less than 30 ms. This bounds latency.
+- An input still short of a full block 20 ms after the others is marked stale and played as silence (not drained) until it holds a full block again. An output still full after 100 ms is marked stale and skipped until it drains. One dead device or network stream, in or out, cannot freeze the mix. Stall transitions are logged.
+- The mixer sleeps by parking; every audio callback and VBAN receiver unparks it when it moves data. (Polling with `sleep(500 us)` starved a 96 kHz output: a Windows sleep can last several milliseconds or more.) Outputs keep 30 ms queued (`out_target`), enough for one WASAPI or CoreAudio period plus jitter.
 
 ## DSP (`potato-core::dsp`)
 

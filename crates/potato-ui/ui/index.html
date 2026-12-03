@@ -38,6 +38,7 @@ textarea{width:100%;min-height:120px;background:var(--panel);color:var(--ink);bo
 <div class="bar">
   <strong style="font-size:16px">OpenPotato</strong>
   <button id="go" class="primary">Start</button>
+  <button id="cables" title="Put unused virtual cables on In 6-8 and B1-B3">Auto-assign virtual cables</button>
   <span id="status">ready</span>
 </div>
 
@@ -231,6 +232,17 @@ document.addEventListener("click", (ev) => {
     (kind === "in" ? preset.vban_in : preset.vban_out).splice(+k, 1); renderVban(); restartIfRunning();
   }
   if (t.dataset.bm !== undefined) { const b = preset.graph.buses[+t.dataset.bm]; b.mute = !b.mute; t.classList.toggle("on", b.mute); pushGraph(); }
+});
+
+$("#cables").addEventListener("click", async () => {
+  try {
+    const [p, n] = await invoke("auto_assign_cables", { preset });
+    preset = p;
+    renderAll();
+    await pushGraph();
+    await restartIfRunning();
+    setStatus(n ? `assigned ${n} virtual cable end${n > 1 ? "s" : ""}` : "no free virtual cables found");
+  } catch (e) { setStatus("cable scan failed: " + e); }
 });
 
 $("#addIn").addEventListener("click", () => { preset.vban_in.push({ strip: 5, port: 6980, name: "" }); renderVban(); restartIfRunning(); });

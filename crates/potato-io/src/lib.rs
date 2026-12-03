@@ -250,6 +250,16 @@ fn in_target(rate: u32) -> usize {
     (rate as usize * 20 / 1000).max(2 * BLOCK)
 }
 
+/// The adapter address network audio binds to: "" = all adapters (0.0.0.0).
+pub fn bind_addr(ip: &str) -> Res<IpAddr> {
+    match ip.trim() {
+        "" => Ok(IpAddr::from([0, 0, 0, 0])),
+        ip => ip
+            .parse()
+            .map_err(|e| format!("network adapter address {ip:?} is not an IP: {e}").into()),
+    }
+}
+
 /// A running session. Dropping it stops the mixer, the VBAN receivers and all device streams.
 pub struct Engine {
     running: Arc<AtomicBool>,
@@ -366,6 +376,8 @@ impl Engine {
             streams.push(stream);
         }
 
+        let bind = bind_addr(&preset.bind_ip)?;
+
         // VBAN in: one socket and thread per port, dispatching by stream name and sender.
         let mut net = Vec::new();
         let heard = Arc::new(Mutex::new(Vec::new()));
@@ -398,7 +410,7 @@ impl Engine {
             ));
         }
         for (port, streams) in by_port {
-            let sock = UdpSocket::bind(("0.0.0.0", port)).map_err(|e| {
+            let sock = UdpSocket::bind((bind, port)).map_err(|e| {
                 format!("VBAN in: cannot listen on UDP {port} (another app may use it): {e}")
             })?;
             sock.set_read_timeout(Some(Duration::from_millis(100)))?;
@@ -425,7 +437,13 @@ impl Engine {
             let to: SocketAddr =
                 v.to.parse()
                     .map_err(|e| format!("VBAN out: bad address {:?}: {e}", v.to))?;
-            let sock = UdpSocket::bind(if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
+            let src: IpAddr = match (bind, to.is_ipv4()) {
+                (IpAddr::V4(b), true) => b.into(),
+                (_, true) => IpAddr::from([0, 0, 0, 0]),
+                (_, false) => IpAddr::from([0u16; 8]),
+            };
+            let sock = UdpSocket::bind((src, 0))
+                .map_err(|e| format!("VBAN out: cannot use adapter {src}: {e}"))?;
             let stat = new_stat("out", k, &v.name);
             {
                 let mut s = stat.lock().unwrap();
@@ -857,6 +875,7 @@ mod tests {
             name: "out".into(),
             ..Default::default()
         });
+        preset.bind_ip = "127.0.0.1".into(); // loopback: no firewall prompt
         let engine = Engine::start(Arc::new(Shared::new(preset.graph)), &preset).unwrap();
         assert_eq!(engine.rate(), DEFAULT_RATE);
 
@@ -923,6 +942,7 @@ mod tests {
                 format,
                 channels,
             });
+            p.bind_ip = "127.0.0.1".into(); // loopback: no firewall prompt
             Engine::start(Arc::new(Shared::new(p.graph)), &p).unwrap()
         };
         let b = chain(

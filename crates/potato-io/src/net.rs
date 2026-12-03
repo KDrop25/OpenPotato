@@ -116,8 +116,8 @@ fn note_heard(list: &Mutex<Vec<Heard>>, p: &Packet, from: SocketAddr, port: u16)
 
 /// Listen on `port` for `dur` and list the VBAN audio streams heard. Fails if the port is busy
 /// (for example, a running session already listens there; its own list covers that case).
-pub fn scan(port: u16, dur: Duration) -> std::io::Result<Vec<Heard>> {
-    let sock = UdpSocket::bind(("0.0.0.0", port))?;
+pub fn scan(bind: IpAddr, port: u16, dur: Duration) -> std::io::Result<Vec<Heard>> {
+    let sock = UdpSocket::bind((bind, port))?;
     sock.set_read_timeout(Some(Duration::from_millis(50)))?;
     let heard = Mutex::new(Vec::new());
     let mut buf = [0u8; 2048];

@@ -11,6 +11,9 @@ use std::{
 use tauri::State;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+mod discover;
+#[cfg(windows)]
+mod firewall;
 #[cfg(windows)]
 mod media;
 mod remote;
@@ -28,6 +31,8 @@ struct App {
     remote: Mutex<Option<remote::Remote>>,
     /// Registered global shortcut id -> the accelerator string the UI asked for.
     hotkeys: Arc<Mutex<HashMap<u32, String>>>,
+    /// Whether this PC answers other OpenPotato PCs' discovery scans.
+    discoverable: Arc<std::sync::atomic::AtomicBool>,
 }
 
 type Cmd<T> = Result<T, String>;
@@ -121,9 +126,44 @@ fn status(app: State<App>) -> Cmd<Status> {
 }
 
 /// Listen on a UDP port for 1.5 s and list the VBAN streams heard (runs off the UI thread).
+/// `bind`: adapter address to listen on ("" or absent = all).
 #[tauri::command(async)]
-fn vban_scan(port: u16) -> Cmd<Vec<Heard>> {
-    potato_io::scan(port, std::time::Duration::from_millis(1500)).map_err(err)
+fn vban_scan(port: u16, bind: Option<String>) -> Cmd<Vec<Heard>> {
+    let ip = potato_io::bind_addr(bind.as_deref().unwrap_or("")).map_err(err)?;
+    potato_io::scan(ip, port, std::time::Duration::from_millis(1500)).map_err(err)
+}
+
+/// This PC's IPv4 network adapters, for the adapter picker.
+#[tauri::command]
+fn adapters() -> Vec<discover::Adapter> {
+    discover::adapters()
+}
+
+/// Other OpenPotato PCs on the network (1 s broadcast scan, on `bind`'s adapter if given).
+#[tauri::command(async)]
+fn peers(bind: Option<String>) -> Cmd<Vec<discover::Peer>> {
+    let ip = potato_io::bind_addr(bind.as_deref().unwrap_or("")).map_err(err)?;
+    discover::scan(ip, std::time::Duration::from_secs(1)).map_err(err)
+}
+
+#[tauri::command]
+fn set_discoverable(app: State<App>, on: bool) {
+    app.discoverable
+        .store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Firewall: is OpenPotato allowed to receive, and is the current network marked Public?
+#[cfg(windows)]
+#[tauri::command(async)]
+fn firewall_status() -> firewall::Status {
+    firewall::status()
+}
+
+/// One click: a single Windows admin prompt adds the allow rule (and clears old block rules).
+#[cfg(windows)]
+#[tauri::command(async)]
+fn allow_firewall(public: Option<bool>) -> Cmd<firewall::Status> {
+    firewall::allow(public.unwrap_or(false))
 }
 
 // --- Per-app audio and media controls (Windows; empty elsewhere) ---
@@ -240,10 +280,12 @@ fn remote_status_of(r: &Option<remote::Remote>) -> RemoteStatus {
 }
 
 #[tauri::command]
-fn remote_start(app: State<App>, port: u16) -> Cmd<RemoteStatus> {
+fn remote_start(app: State<App>, port: u16, bind: Option<String>) -> Cmd<RemoteStatus> {
+    let ip = potato_io::bind_addr(bind.as_deref().unwrap_or("")).map_err(err)?;
     let mut r = app.remote.lock().map_err(err)?;
     *r = None; // free the old port first (a restart may reuse it)
     *r = Some(remote::start(
+        ip,
         port,
         app.published.clone(),
         app.events.clone(),
@@ -271,6 +313,9 @@ fn publish_state(app: State<App>, state: Value) -> Cmd<()> {
 fn main() {
     let events = Arc::new(remote::Events::default());
     let hotkeys: Arc<Mutex<HashMap<u32, String>>> = Arc::default();
+    let discoverable = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    // Another OpenPotato instance may already hold the port; discovery is optional.
+    let _ = discover::respond([0, 0, 0, 0].into(), discover::PORT, discoverable.clone());
     let shortcut_plugin = {
         let (events, hotkeys) = (events.clone(), hotkeys.clone());
         tauri_plugin_global_shortcut::Builder::new()
@@ -292,6 +337,7 @@ fn main() {
             published: Arc::new(Mutex::new(Value::Null)),
             remote: Mutex::new(None),
             hotkeys,
+            discoverable,
         })
         .invoke_handler(tauri::generate_handler![
             devices,
@@ -311,6 +357,13 @@ fn main() {
             remote_stop,
             remote_status,
             publish_state,
+            adapters,
+            peers,
+            set_discoverable,
+            #[cfg(windows)]
+            firewall_status,
+            #[cfg(windows)]
+            allow_firewall,
             #[cfg(windows)]
             set_app_volume,
             #[cfg(windows)]

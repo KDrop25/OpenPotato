@@ -97,6 +97,8 @@ pub struct Preset {
     pub vban_in: Vec<VbanIn>,
     /// Outgoing VBAN streams, each carrying one bus (in addition to any device).
     pub vban_out: Vec<VbanOut>,
+    /// Network adapter address all network audio uses ("" = every adapter).
+    pub bind_ip: String,
 }
 
 pub use potato_vban::Format;

@@ -5,6 +5,22 @@ solo/mute/gain, meters, presets, and VBAN audio. Written in Rust with a Tauri UI
 
 See `docs/DESIGN.md` for the architecture and its known limits.
 
+## Features
+
+- 8 strips (5 hardware, 3 virtual) and 8 buses (A1-A5, B1-B3) with a full routing matrix,
+  gain, mute, solo and peak meters.
+- Strip noise gate and compressor; bus 4-band EQ and limiter.
+- VBAN audio in (stream to strip) and out (bus to stream), checked against spec revision 13.
+- Auto-assignment of installed virtual cables to the virtual strips and buses.
+- Presets as JSON; older presets keep loading as features are added.
+
+## Install (Windows)
+
+Run the installer from `target/release/bundle/nsis/` (per-user install, no admin rights).
+It needs the WebView2 runtime, which Windows 11 includes. Building it yourself:
+
+    npx @tauri-apps/cli@2 build        # run inside crates/potato-ui
+
 ## Build
 
 Requires Rust (stable) and, for the UI, the WebView2 runtime (included in Windows 11).
@@ -12,6 +28,7 @@ Requires Rust (stable) and, for the UI, the WebView2 runtime (included in Window
     cargo test --workspace --exclude potato-ui   # no audio hardware needed
     cargo build -p potato-ui                     # Tauri app
     cargo run -p potato-cli -- devices           # list audio devices
+    cargo run -p potato-cli -- cables            # list virtual cables
     cargo run -p potato-cli -- preset-template > preset.json
     cargo run -p potato-cli -- run preset.json   # headless session, Ctrl+C to stop
 
@@ -26,8 +43,9 @@ OpenPotato does not install a virtual audio device yet. Use VB-Cable (Windows), 
 
 ## Clean room
 
-Built from public specs and our own design only. See `docs/clean-room.md`.
+Built from public specs and our own design only. See `docs/clean-room.md` and `CONTRIBUTING.md`.
 
 ## License
 
-Undecided. The placeholder in `Cargo.toml` says `MIT OR Apache-2.0`. Confirm before the first public release.
+Undecided. The placeholder in `Cargo.toml` says `MIT OR Apache-2.0`, and there is no LICENSE file yet. The
+project name is also a working name (see `docs/clean-room.md`). Both need deciding before any public release.

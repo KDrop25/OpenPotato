@@ -4,7 +4,7 @@
 //!   potato-cli preset-template > preset.json
 //!   potato-cli run preset.json
 //!   potato-cli vban-tone <ip:port> <stream-name> [sample-rate]
-//!   potato-cli loopback-test <cable-playback-device> <cable-capture-device>
+//!   potato-cli loopback-test <cable-playback-device> <cable-capture-device> [other-capture]
 use potato_core::Preset;
 use potato_io::{find_cables, list_devices, Engine, Shared};
 use std::{error::Error, fs, net::UdpSocket, sync::Arc, thread, time::Duration};
@@ -50,10 +50,13 @@ fn main() -> Res<()> {
         Some("loopback-test") => {
             let usage = "usage: potato-cli loopback-test <cable playback device> <cable capture device>";
             let (play, cap) = (args.get(2).ok_or(usage)?, args.get(3).ok_or(usage)?);
-            let r = potato_io::loopback_test(play, cap)?;
+            let r = potato_io::loopback_test(play, cap, args.get(4).map(String::as_str))?;
             println!("{}", serde_json::to_string_pretty(&r)?);
             if r.correlation < 0.95 {
                 return Err(format!("FAIL: recording does not match the signal (correlation {:.3})", r.correlation).into());
+            }
+            if r.other_peak.is_some_and(|p| p > 1e-4) {
+                return Err("FAIL: the other cable heard the signal (cross-talk)".into());
             }
             println!("PASS");
         }

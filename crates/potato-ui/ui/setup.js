@@ -2,8 +2,9 @@
 // same session and settings the rest of the UI uses. Loaded last.
 "use strict";
 
-const SETUP_STEPS = ["Welcome", "Microphone", "Speakers or headphones", "Virtual cables", "Network and phone", "Shortcuts", "Done"];
-let suStep = 0, suTesting = false, suCables = [], suSecond = false, suFrame = 0, suBefore = "";
+const SETUP_STEPS = ["Welcome", "Microphone", "Speakers or headphones", "Virtual cables", "Make OpenPotato your PC's sound device", "Network and phone", "Shortcuts", "Done"];
+let suStep = 0, suTesting = false, suCables = [], suSecond = false, suFrame = 0, suBefore = "", suUsed = [[], []];
+let suPc = { state: "", note: "", auto: true }; // the PC sound step: "" | "busy" | "done" | "err"
 const suEnd = { mode: "easy", start: false, sendB1: false };
 
 const radio = (name, value, text, on, hint = "") => `<label class="choice"><input type="radio" name="${name}" value="${value}"${on ? " checked" : ""}>
@@ -38,12 +39,20 @@ function setupStepHTML() {
           : `<div class="empty"><strong>No virtual cables found</strong><span>Install VB-Cable (free) or the OpenPotato cable driver (it needs Windows test mode), then run setup again from Settings. You can skip this.</span></div>`}`;
     }
     case 4:
+      return `<p>OpenPotato can sit in front of Windows like a mixing desk:</p>
+        <ul class="su-list"><li><strong>Desktop audio:</strong> everything your PC plays comes into OpenPotato first, as an input you can mix.</li>
+          <li><strong>OpenPotato Mic:</strong> call and recording apps hear your mix as their microphone.</li></ul>
+        <p class="muted">This needs the OpenPotato cable driver, and Windows asks for permission for each new device. Your current speakers and microphone are remembered; Settings can put them back any time. Skip this step to leave Windows as it is.</p>
+        ${suSwitch("su-auto", "Start OpenPotato when I sign in", suPc.auto)}
+        <div class="row"><button class="btn primary" type="button" id="su-pc"${suPc.state === "busy" || suPc.state === "done" ? " disabled" : ""}>${suPc.state === "done" ? "Done" : "Make OpenPotato my sound device"}</button></div>
+        <p class="note${suPc.state === "err" ? " err" : ""}" id="su-pc-note" role="status">${esc(suPc.note)}</p>`;
+    case 5:
       return `<div class="fw-slot"></div>
         ${suSwitch("su-disc", "Let other PCs running OpenPotato find this one", discoverable, " data-disc")}
         ${suSwitch("su-remote", "Phone remote", remoteInfo.running)}
         <p class="muted">Control volumes and music from your phone's browser. Phone and PC must be on the same Wi-Fi.</p>
         ${remoteInfo.running ? `<div class="qr">${remoteInfo.qr_svg}</div><p class="mono su-url">${esc(remoteInfo.url)}</p>` : ""}`;
-    case 5:
+    case 6:
       return `${suSwitch("su-hk", "Global keyboard shortcuts", hk.enabled)}
         <p class="muted">Use keys from any app. Add your own key combinations later in Settings.</p>
         ${suSwitch("su-vol", "Use keyboard volume keys for OpenPotato", hk.volKeys)}
@@ -64,7 +73,7 @@ function renderSetup(focusHead = true) {
   $("#setup-body").innerHTML = `<h2 id="su-h" tabindex="-1">${SETUP_STEPS[suStep]}</h2>${setupStepHTML()}`;
   $("#su-back").disabled = suStep === 0;
   $("#su-next").textContent = suStep === n - 1 ? "Finish" : "Next";
-  if (suStep === 4) { renderFirewall(); checkFirewall(); }
+  if (SETUP_STEPS[suStep] === "Network and phone") { renderFirewall(); checkFirewall(); }
   if (focusHead) $("#su-h").focus();
 }
 
@@ -100,6 +109,7 @@ async function openSetup() {
   if ($("#hotkeys").open) $("#hotkeys").close();
   suStep = 0;
   suSecond = false;
+  suUsed = [usedStrips(), usedBuses()];
   $("#setup").returnValue = "";
   suEnd.mode = mode;
   suEnd.start = running;
@@ -168,7 +178,7 @@ $("#setup").addEventListener("close", async () => {
   await stopTest();
   store.set("op.welcomed", true);
   if (suEnd.sendB1 && preset.outputs[HW]) preset.graph.strips[0].routes[HW] = true;
-  easyRoutes();
+  linkNew(...suUsed);
   const done = $("#setup").returnValue === "done";
   if (done && suEnd.mode !== mode) setMode(suEnd.mode);
   else renderAll();

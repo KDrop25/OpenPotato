@@ -1,13 +1,17 @@
-// Easy mode: plain words over the same session the console (Advanced mode) edits.
-// Loaded after app.js and uses its globals (preset, devices, running, helpers).
+// Easy mode: inputs on the left, outputs on the right, one card each. All 8 strips and 8 buses
+// are plain slots; preset.strip_meta / bus_meta say what each slot is (device, app, desktop,
+// network, apps). Loaded after app.js and knob.js and uses their globals.
 "use strict";
 
 let mode = store.get("op.mode", "easy") === "advanced" ? "advanced" : "easy";
 document.body.dataset.mode = mode;
-let apps = [], media = [];
-let cableIn = new Map(); // virtual cable playback name -> capture name
-let addingSecond = false; // "Also play on another device" picked but no device yet
-let pollTimer, pollTick = 0, pollErr = "";
+let apps = [];
+let opCables = []; // list_op_cables(): OpenPotato's own cables
+let pollTimer, pollErr = "";
+const repinned = new Set(); // pids already moved back onto their cable this session
+const DESKTOP = "OpenPotato Desktop", MIC = "OpenPotato Mic";
+const DRIVER_NOTE = "The OpenPotato cable driver is needed for apps and PC sound.";
+const EMPTY_S = { kind: "", name: "", app_exe: "", cable_instance: "" }, EMPTY_B = { kind: "", name: "" };
 
 function setMode(m) {
   mode = m;
@@ -20,47 +24,124 @@ function setMode(m) {
 const syncModeButton = () => ($("#mode").innerHTML = mode === "easy"
   ? `${icon("mixer")}<span>Advanced mixer</span>` : `${icon("easy")}<span>Easy mode</span>`);
 
-// The user never sees routes here: the mic and any virtual input with a cable play on the
-// chosen devices. Other routes are left alone.
-function easyRoutes() {
-  for (const i of [0, 5, 6, 7]) {
-    if (i && !preset.inputs[i]) continue;
-    for (const b of [0, 1]) if (preset.outputs[b]) preset.graph.strips[i].routes[b] = true;
-  }
+// ---------- Slots ----------
+const sMeta = (i) => preset.strip_meta[i], bMeta = (b) => preset.bus_meta[b];
+const stripUsed = (i) => !!(preset.inputs[i] || netIn(i) || sMeta(i).kind);
+const busUsed = (b) => !!(preset.outputs[b] || netOut(b).length || bMeta(b).kind);
+const ALL = [0, 1, 2, 3, 4, 5, 6, 7];
+const usedStrips = () => ALL.filter(stripUsed), usedBuses = () => ALL.filter(busUsed);
+// Devices go to In 1-5 / A1-A5 first, everything virtual to In 6-8 / B1-B3 first, so the
+// Advanced console's grouping still reads right.
+const freeSlot = (used, virtual) => (virtual ? [5, 6, 7, 0, 1, 2, 3, 4] : ALL).find((k) => !used(k));
+const stripKind = (i) => sMeta(i).kind || (netIn(i) ? "network" : "device");
+const busKind = (b) => bMeta(b).kind || (!preset.outputs[b] && netOut(b).length ? "network" : "device");
+const opCable = (name) => opCables.find((c) => c.name === name);
+const isOpEnd = (n) => opCables.some((c) => c.playback === n || c.capture === n);
+const sameExe = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+const stripName = (i) => sMeta(i).name || (netIn(i) ? netIn(i).name || "Network stream" : shortDev(preset.inputs[i])) || stripLabel(i);
+const busName = (b) => bMeta(b).name || shortDev(preset.outputs[b]) || netOut(b)[0]?.to || BUS[b];
+const IN_KIND = { device: ["mic", "Microphone or device"], app: ["app", "App"], desktop: ["apps", "Everything the PC plays"], network: ["network", "Network stream"] };
+const OUT_KIND = { device: ["speaker", "Speakers or headphones"], apps: ["phone", "Calls and recording apps"], network: ["network", "Network"] };
+
+function stripSub(i) {
+  const k = stripKind(i), v = netIn(i);
+  if (k === "network" && v) return `From ${v.from || "any PC"} · port ${v.port}`;
+  if (k === "device" && sMeta(i).name) return shortDev(preset.inputs[i]) || "No device";
+  return IN_KIND[k][1];
+}
+function busSub(b) {
+  const k = busKind(b);
+  if (k === "network") return `To ${netOut(b)[0]?.to ?? "nowhere yet"}`;
+  if (k === "device" && bMeta(b).name) return shortDev(preset.outputs[b]) || "No device";
+  return OUT_KIND[k][1];
+}
+
+// Desktop audio must never play back into the cable it is captured from (an endless echo).
+function isEcho(i, b) {
+  if (stripKind(i) !== "desktop" || !preset.outputs[b]) return false;
+  const c = opCables.find((x) => x.capture === preset.inputs[i]) ?? opCable(DESKTOP);
+  return preset.outputs[b] === c?.playback;
+}
+
+// Route every input to every output where either side is new.
+function linkNew(oldS, oldB) {
+  for (const i of usedStrips()) for (const b of usedBuses())
+    if ((!oldS.includes(i) || !oldB.includes(b)) && !isEcho(i, b)) preset.graph.strips[i].routes[b] = true;
+}
+
+// Apply a structural change: new slots get routed (Easy only; Advanced routes by hand),
+// everything re-renders, audio restarts.
+async function change(fn, link = true) {
+  const s = usedStrips(), b = usedBuses();
+  fn();
+  if (link) linkNew(s, b);
+  renderAll();
+  await pushGraph();
+  await restartIfRunning();
+}
+
+const putStrip = (i, input, meta) => { preset.inputs[i] = input; preset.strip_meta[i] = { ...EMPTY_S, ...meta }; };
+const putBus = (b, output, meta) => { preset.outputs[b] = output; preset.bus_meta[b] = { ...EMPTY_B, ...meta }; };
+const FLAT = () => ({ bass: 0, mid: 0, treble: 0 });
+
+function clearStrip(i) {
+  putStrip(i, null, {});
+  preset.vban_in = preset.vban_in.filter((v) => v.strip !== i);
+  preset.vban_out = preset.vban_out.filter((v) => v.strip !== i);
+  const s = preset.graph.strips[i];
+  Object.assign(s, { gain: 1, mute: false, solo: false, tone: FLAT() });
+  s.routes.fill(false);
+  s.gate.enabled = s.comp.enabled = false;
+  for (const k in PADS) s[k] = { ...PADS[k].def };
+}
+function clearBus(b) {
+  putBus(b, null, {});
+  preset.vban_out = preset.vban_out.filter((v) => !(v.bus === b && v.strip == null));
+  for (const s of preset.graph.strips) s.routes[b] = false;
+  const o = preset.graph.buses[b];
+  Object.assign(o, { gain: 1, mute: false, tone: FLAT() });
+  o.eq.enabled = o.limiter.enabled = false;
 }
 
 // ---------- Rendering ----------
-const easyField = (id, text, control) => `<div class="field"><label for="${id}">${text}</label>${control}</div>`;
+const sendsOf = (kind, i) => preset.vban_out.map((v, k) => [v, k])
+  .filter(([v]) => (kind === "strip" ? v.strip === i : v.bus === i && v.strip == null));
 
-function volRow(kind, i, name) {
-  const o = (kind === "strip" ? preset.graph.strips : preset.graph.buses)[i];
-  const id = `e-g-${kind}-${i}`;
-  return `<div class="e-vol">
-    <label for="${id}">${name}</label><output data-db="${kind}-${i}">${dbText(o.gain)} dB</output>
-    <input type="range" id="${id}" min="${FMIN}" max="${FMAX}" step="5" value="${toFader(o.gain)}" data-gain="${kind}-${i}" aria-valuetext="${dbText(o.gain)} dB" title="Double-click for 0 dB">
-    <button class="tog mute e-mute" data-mute="${kind}-${i}" aria-pressed="${o.mute}" aria-label="Mute ${name.toLowerCase()}">Mute</button>
-    <div class="hmeter" aria-hidden="true"><i class="cover" data-lvl="${kind === "strip" ? i : 8 + i}"></i></div>
-  </div>`;
+function cardHTML(kind, i) {
+  const s = kind === "strip", o = chOf(kind, i);
+  const name = s ? stripName(i) : busName(i);
+  const ic = (s ? IN_KIND[stripKind(i)] : OUT_KIND[busKind(i)])[0];
+  const id = `ec-${kind}-${i}`;
+  return `<article class="ec" aria-labelledby="${id}-n">
+    <div class="ec-head">
+      <span class="ec-ico" aria-hidden="true">${icon(ic)}</span>
+      <div class="ec-t"><h4 id="${id}-n" title="${esc(name)}">${esc(name)}</h4><small>${esc(s ? stripSub(i) : busSub(i))}</small></div>
+      ${sendsOf(kind, i).map(([v, k]) => `<button class="net-pill" id="${id}-ns${k}" role="switch" data-netsw="${k}" aria-checked="${v.enabled !== false}"
+        aria-label="Send ${esc(name)} over the network" title="Network: ${esc(v.to)}">${icon("network")}<span aria-hidden="true">${v.enabled !== false ? "On" : "Off"}</span></button>`).join("")}
+      <button class="icon-btn sm" id="${id}-m" data-menu="${kind}-${i}" aria-haspopup="menu" aria-expanded="false" aria-label="More for ${esc(name)}" title="More">${icon("more")}</button>
+    </div>
+    <div class="ec-vol">
+      <label class="vh" for="${id}-g">${esc(name)} volume</label>
+      <input type="range" id="${id}-g" min="${FMIN}" max="${FMAX}" step="5" value="${toFader(o.gain)}" data-gain="${kind}-${i}" aria-valuetext="${dbText(o.gain)} dB" title="Volume (double-click for 0 dB)">
+      <output data-db="${kind}-${i}">${dbText(o.gain)} dB</output>
+      <button class="tog mute" id="${id}-mu" data-mute="${kind}-${i}" aria-pressed="${o.mute}" aria-label="Mute ${esc(name)}">Mute</button>
+    </div>
+    <div class="hmeter" aria-hidden="true"><i class="cover" data-lvl="${s ? i : 8 + i}"></i></div>
+  </article>`;
 }
-
-const toneRow = (kind, i, name) => `<div class="e-tone" role="group" aria-label="${name}">${toneSliders(kind, i, "e")}</div>`;
 
 function renderEasy() {
   if (!preset) return;
-  $("#e-mic").innerHTML =
-    easyField("e-in-0", "Device", `<select class="input" id="e-in-0" data-ein="0">${opts(devices.inputs, preset.inputs[0], "No microphone")}</select>`) +
-    volRow("strip", 0, "Volume") + toneRow("strip", 0, "Microphone tone");
-  const second = preset.outputs[1] || addingSecond;
-  $("#e-out").innerHTML =
-    easyField("e-out-0", "Headphones or speakers", `<select class="input" id="e-out-0" data-eout="0">${opts(devices.outputs, preset.outputs[0], "Choose a device")}</select>`) +
-    volRow("bus", 0, "Volume") + toneRow("bus", 0, "Sound tone") +
-    (second
-      ? `<div class="e-second">${easyField("e-out-1", "Also play on", `<div class="row"><select class="input" id="e-out-1" data-eout="1">${opts(devices.outputs, preset.outputs[1], "Choose a device")}</select>
-          <button class="icon-btn" id="e-del2" aria-label="Stop playing on a second device" title="Remove">${icon("x")}</button></div>`)}
-          ${volRow("bus", 1, "Second device volume")}</div>`
-      : `<button class="btn e-add" id="e-add2">${icon("plus")}<span>Also play on another device</span></button>`);
-  renderApps(true);
-  renderMedia(true);
+  const S = usedStrips(), B = usedBuses();
+  $("#e-ins").innerHTML = S.length ? S.map((i) => cardHTML("strip", i)).join("")
+    : `<div class="empty"><strong>No inputs yet</strong><span>Add your microphone, an app or PC sound.</span></div>`;
+  $("#e-outs").innerHTML = B.length ? B.map((b) => cardHTML("bus", b)).join("")
+    : `<div class="empty"><strong>No outputs yet</strong><span>Add speakers, headphones or the network.</span></div>`;
+  $("#e-ins-n").textContent = S.length ? `${S.length} of 8` : "";
+  $("#e-outs-n").textContent = B.length ? `${B.length} of 8` : "";
+  $("#e-add-in").disabled = S.length === 8;
+  $("#e-add-out").disabled = B.length === 8;
   syncPower();
 }
 
@@ -79,142 +160,503 @@ function drawEasyMeters() {
   for (const c of $$("#view-easy [data-lvl]")) c.style.transform = `scaleX(${1 - shown[+c.dataset.lvl]})`;
 }
 
-// "Plays on" choices; virtual cables that feed an OpenPotato input are named after it.
-function playsOn(cur) {
-  const name = (n) => {
-    const k = preset.inputs.indexOf(cableIn.get(n));
-    return k >= HW ? `OpenPotato (In ${k + 1})` : n;
-  };
-  const list = cur && !devices.outputs.includes(cur) ? [cur, ...devices.outputs] : devices.outputs;
-  return `<option value="">Default device</option>` +
-    list.map((n) => `<option value="${esc(n)}"${n === cur ? " selected" : ""}>${esc(name(n))}</option>`).join("");
+// ---------- Card menu ----------
+const menu = $("#e-menu");
+let menuFor = null, menuClosed = { at: 0, btn: null };
+
+function openMenu(btn) {
+  const [kind, n] = btn.dataset.menu.split("-"), i = +n;
+  menuFor = { kind, i, btn };
+  const item = (act, ic, text, cls = "") => `<button role="menuitem" tabindex="-1" class="${cls}" data-act="${act}">${icon(ic)}<span>${text}</span></button>`;
+  menu.innerHTML = item("tone", "sliders", "Tone…") + (kind === "strip" ? item("plays", "speaker", "Plays on…") : "") +
+    item("send", "network", "Send over network…") + item("rename", "edit", "Rename") + `<hr>` + item("remove", "trash", "Remove", "danger");
+  menu.setAttribute("aria-label", btn.getAttribute("aria-label"));
+  menu.showPopover();
+  btn.setAttribute("aria-expanded", "true");
+  const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8))}px`;
+  menu.style.top = `${r.bottom + 4 + m.height > innerHeight - 8 ? Math.max(8, r.top - m.height - 4) : r.bottom + 4}px`;
+  $("[role=menuitem]", menu).focus();
+}
+menu.addEventListener("toggle", (e) => {
+  if (e.newState !== "closed" || !menuFor) return;
+  menuFor.btn.setAttribute("aria-expanded", "false");
+  menuClosed = { at: performance.now(), btn: menuFor.btn };
+  if (document.activeElement === document.body) menuFor.btn.focus(); // Esc: back to the burger
+});
+menu.addEventListener("keydown", (e) => {
+  const items = $$("[role=menuitem]", menu), k = items.indexOf(document.activeElement);
+  const next = { ArrowDown: k + 1, ArrowUp: k - 1, Home: 0, End: items.length - 1 }[e.key];
+  if (next !== undefined) { e.preventDefault(); items[(next + items.length) % items.length].focus(); }
+  else if (e.key === "Tab") menu.hidePopover();
+});
+menu.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-act]");
+  if (!t) return;
+  const { kind, i, btn } = menuFor;
+  menu.hidePopover();
+  btn.focus(); // dialogs return focus here
+  ({ tone: toneDlg, plays: playsDlg, send: sendDlg, rename: renameDlg, remove: removeCard })[t.dataset.act](kind, i);
+});
+
+// ---------- Easy dialog (add, tone, plays on, send, rename) ----------
+const dlg = $("#e-dlg");
+let dlgData = {}; // lists shown in the open dialog, indexed by data-v
+
+function openDlg(title, html, focus) {
+  $("#e-dlg-title").textContent = title;
+  $("#e-dlg-body").innerHTML = html;
+  if (!dlg.open) openDialog(dlg);
+  ($(focus ?? "[data-act], input, select, button:not([data-close])", $("#e-dlg-body")) ?? $("[data-close]", dlg)).focus();
+}
+const tile = (act, ic, title, hint, v = "", off = "") => `<button class="tile" data-act="${act}"${v !== "" ? ` data-v="${v}"` : ""}${off ? ` disabled title="${off}"` : ""}>
+  <span class="ec-ico" aria-hidden="true">${icon(ic)}</span><span><strong>${esc(title)}</strong>${hint ? `<small>${esc(off || hint)}</small>` : ""}</span></button>`;
+const backBtn = (act) => `<button class="btn ghost sm back" data-act="${act}">${icon("back")}<span>Back</span></button>`;
+const NOTE = `<p class="note" id="e-note" role="status"></p>`;
+
+function setNote(text, err = false) {
+  const n = $("#e-note");
+  if (!n) return;
+  n.textContent = text;
+  n.classList.toggle("err", err);
+}
+function busy(text) {
+  for (const c of $$("button, input, select", $("#e-dlg-body"))) c.disabled = true;
+  setNote(text);
+}
+function unbusy() { for (const c of $$("button, input, select", $("#e-dlg-body"))) if (!c.title) c.disabled = false; }
+function driverFail(e) {
+  unbusy();
+  setNote(`${DRIVER_NOTE} ${e}`, true);
+  toast(`${DRIVER_NOTE} (${e})`, { kind: "err" });
+}
+function done(msg) {
+  if (dlg.open) dlg.close();
+  toast(msg);
+}
+const full = (what) => toast(`All 8 ${what} are in use. Remove one first.`, { kind: "err" });
+
+// at: a strip index when the Advanced console picks a source for that strip; otherwise the
+// next free one is used.
+function addInputDlg(at) {
+  if (at !== undefined) dlgData.at = at;
+  const desk = usedStrips().some((i) => stripKind(i) === "desktop");
+  openDlg("Add input", `<div class="tiles">
+    ${tile("in-device", "mic", "Microphone or device", "A microphone, line-in or other recording device")}
+    ${tile("in-app", "app", "App", "Music, a game or a browser, on its own cable")}
+    ${tile("in-desktop", "apps", "Desktop audio", "Everything your PC plays", "", desk ? "Already added" : "")}
+    ${tile("in-net", "network", "Network stream", "Audio another computer sends here")}
+  </div>`);
+}
+function addOutputDlg() {
+  const toApps = usedBuses().some((b) => busKind(b) === "apps");
+  openDlg("Add output", `<div class="tiles">
+    ${tile("out-device", "speaker", "Speakers or headphones", "Hear the mix on this PC")}
+    ${tile("out-apps", "phone", "To apps (calls/recording)", "Discord, Zoom or OBS hear the mix as a microphone", "", toApps ? "Already added" : "")}
+    ${tile("out-net", "network", "Network", "Send the mix to another computer")}
+  </div>`);
 }
 
-const pct = (v) => `${Math.round(v * 100)}%`;
+function deviceStep(dir) {
+  const used = dir === "in" ? preset.inputs : preset.outputs;
+  dlgData.list = (dir === "in" ? devices.inputs : devices.outputs).filter((n) => !isOpEnd(n) && !used.includes(n));
+  openDlg(dir === "in" ? "Add a microphone or device" : "Add speakers or headphones", `${backBtn(dir === "in" ? "add-in" : "add-out")}
+    ${dlgData.list.length ? `<div class="tiles">${dlgData.list.map((n, k) => tile(`pick-${dir}`, dir === "in" ? "mic" : "speaker", shortDev(n), n, k)).join("")}</div>`
+      : `<div class="empty"><strong>Nothing new to add</strong><span>Every ${dir === "in" ? "recording" : "playback"} device is already added. Plug one in and try again.</span></div>`}`, "[data-v]");
+}
 
-// Rebuild rows only when the set of apps changes; otherwise update in place so a slider
-// being dragged or a menu being used is never replaced under the pointer.
-let appsSig = "";
-function renderApps(force) {
-  const box = $("#e-apps");
-  const list = [...apps].sort((a, b) => b.music - a.music || a.name.localeCompare(b.name));
-  const sig = JSON.stringify([list.map((a) => [a.pid, a.name, a.music]), devices.outputs, preset.inputs]);
-  if (force || sig !== appsSig) {
-    appsSig = sig;
-    const focus = document.activeElement?.id;
-    box.innerHTML = list.length ? list.map((a) => `<div class="e-app">
-      <div class="e-app-head"><strong>${esc(a.name)}</strong>${a.music ? `<span class="chip">${icon("music")}Music</span>` : ""}</div>
-      <div class="hmeter" aria-hidden="true"><i class="cover" data-apeak="${a.pid}"></i></div>
-      <label class="vh" for="ea-v-${a.pid}">${esc(a.name)} volume</label>
-      <input type="range" id="ea-v-${a.pid}" min="0" max="100" step="1" data-av="${a.pid}">
-      <button class="tog mute e-mute" id="ea-m-${a.pid}" data-am="${a.pid}" aria-label="Mute ${esc(a.name)}">Mute</button>
-      <div class="field e-plays"><label for="ea-d-${a.pid}">Plays on</label><select class="input" id="ea-d-${a.pid}" data-ad="${a.pid}">${playsOn(a.device)}</select></div>
-    </div>`).join("")
-      : `<div class="empty"><strong>No apps are playing sound</strong><span>Start music, a video or a call and it shows up here.</span></div>`;
-    if (focus) document.getElementById(focus)?.focus();
+function appStep() {
+  const seen = new Set();
+  dlgData.list = [...apps].sort((a, b) => b.music - a.music || a.name.localeCompare(b.name))
+    .filter((a) => !seen.has(a.exe.toLowerCase()) && seen.add(a.exe.toLowerCase()));
+  const added = (a) => preset.strip_meta.some((m) => m.kind === "app" && sameExe(m.app_exe, a.exe));
+  openDlg("Add an app", `${backBtn("add-in")}
+    <p class="muted">Each app gets its own virtual cable, so you can mix it on its own. Windows asks for permission to create it.</p>
+    ${dlgData.list.length ? `<div class="tiles">${dlgData.list.map((a, k) => tile("pick-app", a.music ? "music" : "app", a.name, a.music ? "Music" : a.exe, k, added(a) ? "Already added" : "")).join("")}</div>`
+      : `<div class="empty"><strong>No apps are playing sound</strong><span>Start the app and play something, then refresh.</span><button class="btn sm" data-act="in-app">Refresh</button></div>`}
+    ${NOTE}`, "[data-v]:not(:disabled)");
+}
+
+function confirmStep(title, back, text, act, button) {
+  openDlg(title, `${backBtn(back)}<p>${text}</p>${NOTE}<div class="dlg-actions"><button class="btn primary" data-act="${act}">${button}</button></div>`, `[data-act="${act}"]`);
+}
+
+function netInStep() {
+  openDlg("Add a network stream", `${backBtn("add-in")}
+    <section class="stack"><div class="row"><h3>Streams arriving here</h3><span class="spacer"></span><button class="btn sm" data-act="net-scan">${icon("radar")}<span>Find</span></button></div><div id="e-heard" class="heard"></div></section>
+    <section class="stack"><div class="row"><h3>OpenPotato PCs</h3><span class="spacer"></span><button class="btn sm" data-act="net-peers">${icon("radar")}<span>Search</span></button></div><div id="e-peers" class="heard"></div></section>
+    <form class="stack" data-form="net-in"><h3>Or enter it yourself</h3><div class="fields">
+      <div class="field"><label for="en-port">Port</label><input class="input mono" id="en-port" name="port" type="number" min="1" max="65535" value="6980" required></div>
+      <div class="field"><label for="en-name">Stream name</label><input class="input" id="en-name" name="name" maxlength="16" placeholder="Any stream"></div>
+      <div class="field"><label for="en-from">Sender IP</label><input class="input mono" id="en-from" name="from" placeholder="Any sender" aria-describedby="en-err"></div>
+    </div><span class="err" id="en-err" role="alert"></span><div class="dlg-actions"><button class="btn primary">Add stream</button></div></form>`, "[data-act=net-scan]");
+}
+
+function netOutStep() {
+  openDlg("Send to the network", `${backBtn("add-out")}
+    <section class="stack"><div class="row"><h3>OpenPotato PCs</h3><span class="spacer"></span><button class="btn sm" data-act="net-peers">${icon("radar")}<span>Search</span></button></div><div id="e-peers" class="heard"></div></section>
+    <form class="stack" data-form="net-out"><h3>Or enter an address</h3>${sendFields({ to: "", format: "int16" })}
+      <div class="dlg-actions"><button class="btn primary">Add output</button></div></form>`, "[data-act=net-peers]");
+}
+
+const QUALITY = { int16: "Standard (16-bit)", int24: "High (24-bit)", float32: "Lossless (32-bit float)" };
+const sendFields = (v) => `<div class="field"><label for="es-to">Address (IP:port)</label>
+    <input class="input mono" id="es-to" name="to" value="${esc(v.to)}" placeholder="192.168.1.20:6980" required aria-describedby="es-err"></div>
+  <span class="err" id="es-err" role="alert"></span>
+  <div class="field"><label for="es-fmt">Quality</label><select class="input" id="es-fmt" name="format">${Object.entries({ ...{ [v.format]: v.format }, ...QUALITY })
+    .map(([f, t]) => `<option value="${f}"${f === v.format ? " selected" : ""}>${t}</option>`).join("")}</select></div>`;
+
+// Rows for vban_scan / peers results. what: "heard" | "peer-in" | "peer-out" | "peer-fill"
+function drawFound(box, list, what, empty) {
+  dlgData[what] = list;
+  const b = $(`#${box}`);
+  if (!b) return;
+  const btn = { heard: "Add", "peer-in": "Listen to this PC", "peer-out": "Send here", "peer-fill": "Use" }[what];
+  b.innerHTML = list.length ? list.map((x, k) => `<div class="heard-item"><div><strong>${esc(x.name || "(unnamed)")}</strong><br>
+      <span class="mono muted">${esc(what === "heard" ? `${x.from} → :${x.port} · ${x.channels} ch` : `${x.ip} · ${x.app} ${x.version}`)}</span></div>
+      <button class="btn sm" data-act="pick-${what}" data-v="${k}">${btn}</button></div>`).join("") : `<p class="muted">${esc(empty)}</p>`;
+}
+
+async function find(btn, cmd, args, box, what, empty) {
+  btn.disabled = true;
+  try { drawFound(box, await invoke(cmd, args), what, empty); }
+  catch (e) { drawFound(box, [], what, `Search failed: ${e}`); }
+  btn.disabled = false;
+}
+
+// ---------- Adding ----------
+const target = () => dlgData.at; // read before any await: the dialog may close meanwhile
+const slotFor = (at) => at ?? freeSlot(stripUsed, true);
+
+// Undo what a strip's source set up in Windows (app cable and pin, default playback) and its
+// network stream. Throws if Windows refuses, so the caller keeps the strip as it is.
+async function releaseStrip(i) {
+  if (i === undefined || !stripUsed(i)) return;
+  const m = sMeta(i), k = stripKind(i);
+  if (k === "app") {
+    if (m.cable_instance) await invoke("remove_cable", { instance: m.cable_instance });
+    opCables = opCables.filter((c) => c.instance !== m.cable_instance);
+    for (const a of apps) if (sameExe(a.exe, m.app_exe)) await invoke("set_app_device", { pid: a.pid, device: null }).catch(() => {});
+  } else if (k === "desktop") await invoke("restore_default_playback");
+  preset.vban_in = preset.vban_in.filter((v) => v.strip !== i);
+  putStrip(i, null, {});
+}
+
+async function addApp(a) {
+  const at = target(), i = slotFor(at);
+  if (i === undefined) return full("inputs");
+  busy(`Creating a cable for ${a.name}. Approve the Windows prompt if it appears…`);
+  let cable;
+  try { cable = await invoke("create_cable", { name: a.name }); } catch (e) { return driverFail(e); }
+  try { await releaseStrip(at); }
+  catch (e) { invoke("remove_cable", { instance: cable.instance }).catch(() => {}); return driverFail(e); }
+  try { await invoke("set_app_device", { pid: a.pid, device: cable.playback }); }
+  catch (e) {
+    invoke("remove_cable", { instance: cable.instance }).catch(() => {}); // no half-made input
+    unbusy();
+    setNote(`Couldn't move ${a.name} onto its cable: ${e}`, true);
+    return;
   }
-  for (const a of list) {
-    const v = $(`[data-av="${a.pid}"]`), m = $(`[data-am="${a.pid}"]`), d = $(`[data-ad="${a.pid}"]`);
-    if (!v) continue;
-    $(`[data-apeak="${a.pid}"]`).style.transform = `scaleX(${1 - levelFrac(a.peak)})`;
-    if (v !== document.activeElement) v.value = Math.round(a.volume * 100);
-    v.setAttribute("aria-valuetext", pct(a.volume));
-    m.setAttribute("aria-pressed", String(a.muted));
-    if (d !== document.activeElement) d.value = a.device ?? "";
+  for (const x of apps) if (x.pid !== a.pid && sameExe(x.exe, a.exe)) invoke("set_app_device", { pid: x.pid, device: cable.playback }).catch(() => {});
+  opCables.push(cable);
+  repinned.add(a.pid);
+  await change(() => putStrip(i, cable.capture, { kind: "app", name: a.name, app_exe: a.exe, cable_instance: cable.instance }), at === undefined);
+  done(`${a.name} added. Its sound now comes in here.`);
+}
+
+async function ensureCable(name) {
+  try { opCables = await invoke("list_op_cables"); } catch { /* keep what we have */ }
+  let c = opCable(name);
+  if (!c) { c = await invoke("create_cable", { name }); opCables.push(c); }
+  return c;
+}
+
+async function addDesktop() {
+  const at = target(), i = slotFor(at);
+  if (i === undefined) return full("inputs");
+  busy("Setting up desktop audio. Approve the Windows prompt if it appears…");
+  try {
+    const c = await ensureCable(DESKTOP);
+    await releaseStrip(at);
+    await invoke("set_default_playback", { device: c.playback });
+    await change(() => putStrip(i, c.capture, { kind: "desktop", name: "Desktop audio" }), at === undefined);
+  } catch (e) { return driverFail(e); }
+  done("Desktop audio added. Everything your PC plays now comes in here.");
+}
+
+async function addToApps() {
+  const b = freeSlot(busUsed, true);
+  if (b === undefined) return full("outputs");
+  busy("Setting up OpenPotato Mic. Approve the Windows prompt if it appears…");
+  try {
+    const c = await ensureCable(MIC);
+    await invoke("set_default_recording", { device: c.capture });
+    await change(() => putBus(b, c.playback, { kind: "apps", name: "To apps" }));
+  } catch (e) { return driverFail(e); }
+  done("Apps now hear this mix as your microphone (OpenPotato Mic).");
+}
+
+async function addNetIn(fields, name) {
+  const at = target(), i = slotFor(at);
+  if (i === undefined) return full("inputs");
+  const v = { strip: i, port: 6980, name: "", from: "", jitter_ms: 20, enabled: true, ...fields };
+  const issue = v.from && !/^[0-9a-f.:]+$/i.test(v.from) ? "Sender must be an IP address, or empty for any." : "";
+  if (issue) { if ($("#en-err")) $("#en-err").textContent = issue; else toast(issue, { kind: "err" }); return; }
+  try { await releaseStrip(at); } catch (e) { return toast(`Couldn't change ${stripLabel(i)}: ${e}`, { kind: "err" }); }
+  await change(() => { preset.vban_in.push(v); putStrip(i, null, { kind: "network", name: name || v.name || "Network stream" }); }, at === undefined);
+  done(`Listening for ${name || v.name || "a stream"} on port ${v.port}.`);
+}
+
+async function addNetOut(to, format, name) {
+  const issue = outIssue({ to });
+  if (issue) { $("#es-err").textContent = issue; $("#es-to")?.setAttribute("aria-invalid", "true"); return; }
+  const b = freeSlot(busUsed, true);
+  if (b === undefined) return full("outputs");
+  const stream = await myStreamName();
+  await change(() => {
+    preset.vban_out.push({ bus: b, strip: null, to, name: stream, format, channels: 2, enabled: true });
+    putBus(b, null, { kind: "network", name: name || to });
+  });
+  done(`Sending the mix to ${name || to}. On that PC, add it as a network stream.`);
+}
+
+// ---------- Card actions ----------
+const cardName = (kind, i) => (kind === "strip" ? stripName(i) : busName(i));
+
+function toneDlg(kind, i) {
+  const name = cardName(kind, i);
+  openDlg(`Tone · ${name}`, `<div class="tone-row lg" role="group" aria-label="${esc(name)} tone">${toneKnobs(kind, i, "et", "lg", name)}</div>
+    <p class="muted">Drag a knob up or down (Shift for fine steps), scroll, or use the arrow keys. Double-click a knob to reset it.</p>
+    <div class="dlg-actions"><button class="btn ghost" data-tonereset="${kind}-${i}">Reset tone</button><span class="spacer"></span><button class="btn primary" data-close>Done</button></div>`, "[data-knob]");
+}
+
+function playsDlg(kind, i) {
+  const B = usedBuses();
+  openDlg(`${stripName(i)} plays on`, B.length
+    ? `<div class="chips" role="group" aria-label="Outputs">${B.map((b) => {
+        const echo = isEcho(i, b);
+        return `<button class="tog chip-t" data-rt="${i}-${b}" aria-pressed="${preset.graph.strips[i].routes[b]}"${echo ? ` disabled title="This is where desktop audio comes from; playing it here would echo"` : ""}>${icon(OUT_KIND[busKind(b)][0])}<span>${esc(busName(b))}</span></button>`;
+      }).join("")}</div><p class="muted">Lit outputs play this input.</p><div class="dlg-actions"><button class="btn primary" data-close>Done</button></div>`
+    : `<div class="empty"><strong>No outputs yet</strong><span>Add speakers, headphones or the network first.</span></div>`, ".chip-t:not(:disabled)");
+}
+
+function sendDlg(kind, i) {
+  const [[v, k] = [{ to: "", format: "int16", enabled: true }, -1]] = sendsOf(kind, i);
+  openDlg(`Send ${cardName(kind, i)} over the network`, `<form class="stack" data-form="send" data-k="${k}" data-target="${kind}-${i}">
+    ${sendFields(v)}
+    <div class="row"><button type="button" class="btn sm" data-act="net-peers">${icon("radar")}<span>Find OpenPotato PCs</span></button></div>
+    <div id="e-peers" class="heard"></div>
+    <label class="switch"><span>Sending</span><input type="checkbox" role="switch" name="on"${v.enabled !== false ? " checked" : ""}></label>
+    <div class="dlg-actions">${k >= 0 ? `<button type="button" class="btn danger" data-act="send-del" data-v="${k}">Stop and remove</button>` : ""}<span class="spacer"></span><button class="btn primary">Save</button></div>
+  </form>`, "#es-to");
+}
+
+function renameDlg(kind, i) {
+  openDlg("Rename", `<form class="stack" data-form="rename" data-target="${kind}-${i}">
+    <div class="field"><label for="er-name">Name</label><input class="input" id="er-name" name="name" maxlength="40" value="${esc(cardName(kind, i))}" required></div>
+    <div class="dlg-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`, "#er-name");
+  $("#er-name").select();
+}
+
+async function removeCard(kind, i) {
+  const name = cardName(kind, i), k = kind === "strip" ? stripKind(i) : busKind(i);
+  const extra = { app: " Its virtual cable is removed too; Windows may ask for permission.", desktop: " Windows goes back to your previous sound output.",
+    apps: " Windows goes back to your previous microphone." }[k] ?? "";
+  if (!(await confirmDialog(`Remove ${name}?`, `It stops playing through OpenPotato.${extra}`, "Remove"))) return;
+  try {
+    if (kind === "strip") await releaseStrip(i);
+    else if (k === "apps") await invoke("restore_default_recording");
+  } catch (e) { toast(`Couldn't remove ${name}: ${e}`, { kind: "err" }); return; }
+  await change(() => (kind === "strip" ? clearStrip(i) : clearBus(i)));
+  toast(`Removed ${name}`);
+}
+
+function toggleSend(k) {
+  const v = preset.vban_out[k];
+  v.enabled = v.enabled === false;
+  renderAll();
+  restartIfRunning();
+}
+
+// ---------- Advanced console: the same sources, picked per strip ----------
+// The strip's input <select>: devices, then the Easy sources. App and desktop strips show
+// their name as the selected entry.
+const ownSource = (i) => stripUsed(i) && stripKind(i) !== "device"; // app, desktop or network
+function stripSelectHTML(i) {
+  const desk = usedStrips().find((j) => stripKind(j) === "desktop");
+  const devs = devices.inputs.filter((n) => !isOpEnd(n));
+  const name = stripKind(i) === "network" ? `Network: ${stripName(i)}` : stripName(i);
+  return (ownSource(i) ? `<option value="@cur" selected>${esc(name)}</option>` + opts(devs, null, "No input")
+    : opts(devs, preset.inputs[i], "No input")) +
+    `<optgroup label="Other sources"><option value="@app">Application…</option>` +
+    `<option value="@desktop"${desk !== undefined && desk !== i ? ` disabled>Desktop audio (on ${stripLabel(desk)})` : ">Desktop audio"}</option>` +
+    `<option value="@net">Network stream…</option></optgroup>`;
+}
+function busSelectHTML(b) {
+  const cur = preset.outputs[b], devs = devices.outputs.filter((n) => !isOpEnd(n));
+  return busKind(b) === "apps" ? `<option value="${esc(cur ?? "")}" selected>${esc(busName(b))}</option>` + opts(devs, null, "No output")
+    : opts(devs, cur, busKind(b) === "network" ? "Network only" : "No output");
+}
+// Kind badge for console card headers (nothing for plain devices).
+function kindBadge(kind, i) {
+  const k = kind === "strip" ? stripKind(i) : busKind(i);
+  if (k === "device" || (kind === "strip" ? !stripUsed(i) : !busUsed(i))) return "";
+  const [ic, text] = (kind === "strip" ? IN_KIND : OUT_KIND)[k];
+  return `<span class="kind" title="${esc(text)}">${icon(ic)}<span class="vh">${esc(text)}</span></span>`;
+}
+
+async function pickStripSource(i, v, sel) {
+  const cur = ownSource(i) ? "@cur" : preset.inputs[i] ?? "", k = stripKind(i);
+  sel.value = cur; // stays as it is until the new source is really set up
+  if (v === cur) return;
+  if ((k === "app" || k === "desktop") && !(await confirmDialog(`Replace ${stripName(i)}?`,
+    k === "app" ? "Its virtual cable is removed and the app goes back to its usual output. Windows may ask for permission."
+      : "Windows goes back to your previous sound output.", "Replace"))) return;
+  if (v === "@app" || v === "@desktop" || v === "@net") {
+    dlgData = { at: i };
+    if (v === "@app") { try { apps = await invoke("apps"); } catch { /* show what we have */ } appStep(); }
+    else if (v === "@desktop") desktopStep();
+    else netInStep();
+    return;
+  }
+  try { await releaseStrip(i); } catch (e) { return toast(`Couldn't change ${stripLabel(i)}: ${e}`, { kind: "err" }); }
+  await change(() => putStrip(i, v || null, v ? { kind: "device" } : {}), false);
+}
+
+async function pickBusOutput(b, v, sel) {
+  const cur = preset.outputs[b] ?? "";
+  sel.value = cur;
+  if (v === cur) return;
+  if (busKind(b) === "apps") {
+    if (!(await confirmDialog(`Replace ${busName(b)}?`, "Windows goes back to your previous microphone.", "Replace"))) return;
+    try { await invoke("restore_default_recording"); } catch (e) { return toast(`Couldn't change ${BUS[b]}: ${e}`, { kind: "err" }); }
+  }
+  const net = netOut(b).length > 0;
+  await change(() => putBus(b, v || null, v ? { kind: "device" } : net ? { kind: "network", name: bMeta(b).name } : {}), false);
+}
+
+// ---------- Polling (apps, for the picker and re-pinning) ----------
+// Windows keeps an app on its cable by exe path, but a new process may still start elsewhere;
+// move it back once per pid.
+function repin() {
+  for (const m of preset.strip_meta) {
+    if (m.kind !== "app" || !m.app_exe) continue;
+    const play = opCables.find((c) => c.instance === m.cable_instance)?.playback;
+    if (!play) continue;
+    for (const a of apps) if (sameExe(a.exe, m.app_exe) && a.device !== play && !repinned.has(a.pid)) {
+      repinned.add(a.pid);
+      invoke("set_app_device", { pid: a.pid, device: play }).catch(() => {});
+    }
   }
 }
 
-let mediaSig = "";
-function renderMedia(force) {
-  const sig = JSON.stringify(media);
-  if (!force && sig === mediaSig) return;
-  mediaSig = sig;
-  const focus = document.activeElement?.id;
-  const btn = (k, m, cmd, ic, text, cls = "") => `<button class="icon-btn e-mc${cls}" id="mc-${k}-${cmd}" data-mc="${k}" data-cmd="${cmd}" aria-label="${text}" title="${text}">${icon(ic)}</button>`;
-  $("#e-media").innerHTML = media.length ? media.slice(0, 3).map((m, k) => `<div class="e-media">
-      <div class="meta"><strong>${esc(m.title || "Unknown title")}</strong><span>${esc(m.artist || "Unknown artist")}</span><small>${esc(m.app)}</small></div>
-      <div class="row" role="group" aria-label="${esc(m.title || m.app)} controls">
-        ${btn(k, m, "prev", "prev", "Previous")}${btn(k, m, "play_pause", m.playing ? "pause" : "play", m.playing ? "Pause" : "Play", " primary")}${btn(k, m, "next", "next", "Next")}
-      </div></div>`).join("")
-    : `<div class="empty"><strong>Nothing is playing</strong><span>Music and videos from apps like Spotify or your browser show up here.</span></div>`;
-  if (focus) document.getElementById(focus)?.focus();
-}
-
-// ---------- Polling ----------
 async function easyPoll() {
   clearTimeout(pollTimer);
   if (mode === "easy" && !document.hidden && preset) {
-    const quiet = (e) => { if (`${e}` !== pollErr) { pollErr = `${e}`; toast(`Couldn't read what's playing: ${e}`, { kind: "err" }); } };
-    try { apps = await invoke("apps"); renderApps(); } catch (e) { quiet(e); }
-    if (pollTick++ % 2 === 0) try { media = await invoke("media"); renderMedia(); } catch (e) { quiet(e); }
+    try { apps = await invoke("apps"); repin(); }
+    catch (e) { if (`${e}` !== pollErr) { pollErr = `${e}`; toast(`Couldn't list apps: ${e}`, { kind: "err" }); } }
   }
-  pollTimer = setTimeout(easyPoll, 500); // ponytail: app peaks refresh at 2 Hz; faster needs a peaks-only command
+  pollTimer = setTimeout(easyPoll, 500);
 }
-
-const tryInvoke = (cmd, args, what) => invoke(cmd, args).catch((e) => { toast(`${what}: ${e}`, { kind: "err" }); throw e; });
 
 // ---------- Events ----------
 $("#mode").addEventListener("click", () => setMode(mode === "easy" ? "advanced" : "easy"));
 $("#e-power").addEventListener("click", toggleEngine);
+$("#e-add-in").addEventListener("click", () => addInputDlg());
+$("#e-add-out").addEventListener("click", () => addOutputDlg());
+dlg.addEventListener("close", () => { dlgData = {}; });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) easyPoll(); });
 
-$("#view-easy").addEventListener("change", async (e) => {
-  const t = e.target, d = t.dataset;
-  if (d.ein !== undefined || d.eout !== undefined) {
-    if (d.ein !== undefined) preset.inputs[+d.ein] = t.value || null;
-    else { preset.outputs[+d.eout] = t.value || null; if (d.eout === "1") addingSecond = false; }
-    easyRoutes();
-    rerender();
-    await pushGraph();
-    restartIfRunning();
-  } else if (d.ad) {
-    const a = apps.find((x) => x.pid === +d.ad);
-    if (a) a.device = t.value || null;
-    tryInvoke("set_app_device", { pid: +d.ad, device: t.value || null }, "Couldn't move the app").catch(() => {});
+$("#view-easy").addEventListener("click", (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.menu) {
+    if (menuClosed.btn === t && performance.now() - menuClosed.at < 300) return; // this click just closed it
+    openMenu(t);
+  } else if (t.dataset.netsw !== undefined) toggleSend(+t.dataset.netsw);
+});
+
+dlg.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-act]");
+  if (!t || t.disabled) return;
+  const v = +t.dataset.v, form = t.closest("form");
+  switch (t.dataset.act) {
+    case "add-in": return addInputDlg();
+    case "add-out": return addOutputDlg();
+    case "in-device": return deviceStep("in");
+    case "out-device": return deviceStep("out");
+    case "in-app":
+      try { apps = await invoke("apps"); } catch { /* show what we have */ }
+      return appStep();
+    case "in-desktop": return desktopStep();
+    case "out-apps": return confirmStep("Send to apps", "add-out", "OpenPotato Mic becomes your PC's default microphone, so call and recording apps hear this mix. Your previous microphone is remembered and comes back when you remove this.", "pick-apps", "Use OpenPotato Mic");
+    case "in-net": return netInStep();
+    case "out-net": return netOutStep();
+    case "pick-in": case "pick-out": {
+      const dir = t.dataset.act === "pick-in", used = dir ? stripUsed : busUsed, at = dir ? target() : undefined;
+      const k = at ?? freeSlot(used, false);
+      if (k === undefined) return full(dir ? "inputs" : "outputs");
+      const n = dlgData.list[v];
+      try { await releaseStrip(at); } catch (e) { return driverFail(e); }
+      await change(() => (dir ? putStrip(k, n, { kind: "device" }) : putBus(k, n, { kind: "device" })), at === undefined);
+      return done(`${shortDev(n)} added`);
+    }
+    case "pick-app": return addApp(dlgData.list[v]);
+    case "pick-desktop": return addDesktop();
+    case "pick-apps": return addToApps();
+    case "net-scan": return find(t, "vban_scan", { port: 6980, bind: preset.bind_ip ?? "" }, "e-heard", "heard", "No streams arrived on port 6980. The other PC must send to this PC's address.");
+    case "net-peers": {
+      const what = form?.dataset.form === "send" ? "peer-fill" : $("[data-form=net-out]") ? "peer-out" : "peer-in";
+      return find(t, "peers", { bind: preset.bind_ip ?? "" }, "e-peers", what, "No other OpenPotato PCs found. They need “Let other PCs find this one” turned on.");
+    }
+    case "pick-heard": { const h = dlgData.heard[v]; return addNetIn({ port: h.port, name: h.name, from: h.from }); }
+    case "pick-peer-in": { const p = dlgData["peer-in"][v]; return addNetIn({ from: p.ip, port: p.vban_port ?? 6980 }, p.name); }
+    case "pick-peer-out": { const p = dlgData["peer-out"][v]; return addNetOut(`${p.ip}:${p.vban_port ?? 6980}`, $("#es-fmt").value, p.name); }
+    case "pick-peer-fill": { const p = dlgData["peer-fill"][v]; $("#es-to").value = `${p.ip}:${p.vban_port ?? 6980}`; return $("#es-to").focus(); }
+    case "send-del": {
+      preset.vban_out.splice(v, 1);
+      renderAll();
+      restartIfRunning();
+      return done("Network sending removed");
+    }
   }
 });
 
-$("#view-easy").addEventListener("input", (e) => {
-  const pid = e.target.dataset.av;
-  if (!pid) return;
-  const volume = +e.target.value / 100;
-  const a = apps.find((x) => x.pid === +pid);
-  if (a) a.volume = volume;
-  e.target.setAttribute("aria-valuetext", pct(volume));
-  tryInvoke("set_app_volume", { pid: +pid, volume }, "Couldn't change the app volume").catch(() => {});
-});
-
-$("#view-easy").addEventListener("click", async (e) => {
-  const t = e.target.closest("button");
-  if (!t) return;
-  if (t.id === "e-add2") {
-    addingSecond = true;
-    renderEasy();
-    $("#e-out-1").focus();
-  } else if (t.id === "e-del2") {
-    addingSecond = false;
-    preset.outputs[1] = null;
-    rerender();
-    await pushGraph();
+dlg.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, d = f.dataset, val = (n) => f.elements[n]?.value.trim() ?? "";
+  if (d.form === "net-in") {
+    $("#en-err").textContent = "";
+    return addNetIn({ port: +val("port"), name: val("name"), from: val("from") });
+  }
+  if (d.form === "net-out") return addNetOut(val("to"), val("format"));
+  const [kind, n] = d.target.split("-"), i = +n;
+  if (d.form === "rename") {
+    const m = kind === "strip" ? sMeta(i) : bMeta(i);
+    m.kind ||= kind === "strip" ? stripKind(i) : busKind(i);
+    m.name = val("name");
+    renderAll();
+    save();
+    return done(`Renamed to ${m.name}`);
+  }
+  if (d.form === "send") {
+    const to = val("to"), issue = outIssue({ to });
+    $("#es-err").textContent = issue;
+    $("#es-to").setAttribute("aria-invalid", String(!!issue));
+    if (issue) return $("#es-to").focus();
+    const k = +d.k, old = preset.vban_out[k];
+    const v = { ...old, bus: kind === "bus" ? i : 0, strip: kind === "strip" ? i : null, to, format: val("format"), channels: 2, enabled: f.elements.on.checked,
+      name: old?.name ?? await myStreamName() };
+    if (k >= 0) preset.vban_out[k] = v; else preset.vban_out.push(v);
+    renderAll();
     restartIfRunning();
-    $("#e-add2")?.focus();
-  } else if (t.dataset.am) {
-    const a = apps.find((x) => x.pid === +t.dataset.am);
-    if (!a) return;
-    a.muted = !a.muted;
-    t.setAttribute("aria-pressed", String(a.muted));
-    tryInvoke("set_app_mute", { pid: a.pid, muted: a.muted }, "Couldn't mute the app").catch(() => {});
-  } else if (t.dataset.mc) {
-    const m = media[+t.dataset.mc];
-    if (!m) return;
-    try { await tryInvoke("media_cmd", { id: m.id, cmd: t.dataset.cmd }, "Couldn't control playback"); } catch { return; }
-    setTimeout(async () => { try { media = await invoke("media"); renderMedia(); } catch { /* next poll */ } }, 300);
+    done(v.enabled ? `Sending ${cardName(kind, i)} to ${to}` : "Network sending saved, turned off");
   }
 });
 
 async function initEasy() {
   syncModeButton();
-  try { cableIn = new Map((await invoke("cables")).map((c) => [c.playback, c.capture])); } catch { /* names stay plain */ }
+  try { opCables = await invoke("list_op_cables"); } catch { /* no driver: app and desktop inputs explain when used */ }
   renderEasy();
   easyPoll();
 }

@@ -1,10 +1,13 @@
 //! Host audio engine: cpal streams and VBAN streams <-> ring buffers <-> mixer thread.
 //! Clocking: the first output device (else the first input) is the master and sets the
 //! session rate. Every other device runs at its own rate through an adaptive resampler that
-//! also tracks clock drift (resample.rs). Ceilings (see docs/DESIGN.md): f32 device formats
-//! only, mono capture (channel 0), mono fan-out on output.
+//! also tracks clock drift (resample.rs). Strips are stereo (mono devices fill both sides) and
+//! buses carry front + back pairs, mapped to each device's layout by `map_out`.
+//! Ceilings (see docs/DESIGN.md): f32 device formats only; inputs use their first two channels.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use potato_core::{peak, Graph, Preset, Processor, BUSES, HW_BUSES, HW_STRIPS, STRIPS};
+use potato_core::{
+    fold, peak, Graph, Preset, Processor, BUSES, HW_BUSES, HW_STRIPS, IN_CH, OUT_CH, STRIPS,
+};
 
 mod loopback;
 mod net;
@@ -31,8 +34,26 @@ use std::{
 pub type Res<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 pub const BLOCK: usize = 256;
-/// Ring capacity per device or stream. Latency is bounded by the mixer's gating, not by this.
-const RING: usize = 16_384;
+/// Ring capacity per device or stream, in samples (interleaved: IN_CH or OUT_CH per frame).
+/// Latency is bounded by the mixer's gating and the resamplers' targets, not by this.
+const RING: usize = 65_536;
+
+/// One bus frame [front L, front R, back L, back R] onto a device frame of any width:
+/// mono and stereo get front + back folded, quad gets all four, 5.1 / 7.1 put the back pair
+/// on their back channels (FL FR C LFE BL BR [SL SR]); anything else gets stereo on 0 and 1.
+fn map_out(q: [f32; OUT_CH], dev: &mut [f32]) {
+    let (l, r) = (fold(q[0], q[2]), fold(q[1], q[3]));
+    dev.fill(0.0);
+    match dev.len() {
+        0 => {}
+        1 => dev[0] = (l + r) * 0.5,
+        4 => dev.copy_from_slice(&q),
+        6 | 8 => {
+            (dev[0], dev[1], dev[4], dev[5]) = (q[0], q[1], q[2], q[3]);
+        }
+        _ => (dev[0], dev[1]) = (l, r),
+    }
+}
 
 /// Frames to keep queued per output: 30 ms covers one WASAPI/CoreAudio period plus jitter.
 fn out_target(rate: u32) -> usize {
@@ -281,7 +302,7 @@ impl Engine {
             let (mut prod, cons) = HeapRb::<f32>::new(RING).split();
             ins[i] = Some(cons);
             let w = waker.clone();
-            let mut rs = Resampler::new(
+            let mut rs = Resampler::<IN_CH>::new(
                 cfg.sample_rate as f64 / rate as f64,
                 in_target(rate),
                 master_in != Some(i),
@@ -289,10 +310,13 @@ impl Engine {
             let stream = dev.build_input_stream(
                 cfg,
                 move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                    rs.observe(prod.occupied_len());
+                    rs.observe(prod.occupied_len() / IN_CH);
                     for frame in data.chunks_exact(ch) {
-                        rs.push(frame[0], |y| {
-                            let _ = prod.try_push(y);
+                        let l = frame[0];
+                        rs.push([l, *frame.get(1).unwrap_or(&l)], |f| {
+                            if prod.vacant_len() >= IN_CH {
+                                prod.push_slice(&f);
+                            }
                         });
                     }
                     wake(&w);
@@ -314,7 +338,7 @@ impl Engine {
                 out_limit[b] = 2 * out_target(rate);
             }
             let w = waker.clone();
-            let mut rs = Resampler::new(
+            let mut rs = Resampler::<OUT_CH>::new(
                 rate as f64 / cfg.sample_rate as f64,
                 out_target(rate),
                 !master,
@@ -322,9 +346,16 @@ impl Engine {
             let stream = dev.build_output_stream(
                 cfg,
                 move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                    rs.observe(cons.occupied_len());
+                    rs.observe(cons.occupied_len() / OUT_CH);
                     for frame in data.chunks_exact_mut(ch) {
-                        frame.fill(rs.pull(|| cons.try_pop().unwrap_or(0.0)));
+                        let q = rs.pull(|| {
+                            let mut f = [0.0; OUT_CH];
+                            if cons.occupied_len() >= OUT_CH {
+                                cons.pop_slice(&mut f);
+                            }
+                            f
+                        });
+                        map_out(q, frame);
                     }
                     wake(&w);
                 },
@@ -357,7 +388,7 @@ impl Engine {
             ins[v.strip] = Some(cons);
             let stat = new_stat("in", k, &v.name);
             net.push(stat.clone());
-            let prefill = (rate as usize * v.jitter_ms as usize / 1000).min(RING / 2);
+            let prefill = (rate as usize * v.jitter_ms as usize / 1000).min(RING / 4) * IN_CH;
             by_port.entry(v.port).or_default().push(RxStream::new(
                 v.name.clone(),
                 from,
@@ -472,15 +503,21 @@ fn mix_loop(
     out_limit: [usize; BUSES],
     mut vban: Vec<TxStream>,
 ) {
-    let mut in_bufs = [[0.0f32; BLOCK]; STRIPS];
-    let mut out_bufs = [[0.0f32; BLOCK]; BUSES];
+    let mut in_bufs = [[0.0f32; BLOCK]; STRIPS * IN_CH];
+    let mut out_bufs = [[0.0f32; BLOCK]; BUSES * OUT_CH];
+    let mut inter_in = [0.0f32; BLOCK * IN_CH];
+    let mut inter_out = [0.0f32; BLOCK * OUT_CH];
     let mut stale = [false; STRIPS];
     let mut out_stale = [false; BUSES];
     let mut dsp = Processor::new(rate);
     let (mut waiting_in, mut waiting_out): (Option<Instant>, Option<Instant>) = (None, None);
-    let ready = |c: &Option<HeapCons<f32>>| c.as_ref().is_some_and(|c| c.occupied_len() >= BLOCK);
+    let ready = |c: &Option<HeapCons<f32>>| {
+        c.as_ref()
+            .is_some_and(|c| c.occupied_len() >= BLOCK * IN_CH)
+    };
     let full = |b: usize, p: &Option<HeapProd<f32>>| {
-        p.as_ref().is_some_and(|p| p.occupied_len() >= out_limit[b])
+        p.as_ref()
+            .is_some_and(|p| p.occupied_len() >= out_limit[b] * OUT_CH)
     };
     // True while `lag` holds and its timer has not yet run past `limit`.
     let keep_waiting = |lag: bool, since: &mut Option<Instant>, limit: Duration| {
@@ -534,13 +571,19 @@ fn mix_loop(
 
         let graph = *shared.graph.lock().unwrap();
         for (i, c) in ins.iter_mut().enumerate() {
-            let buf = &mut in_bufs[i];
             let n = match c {
-                Some(c) if !stale[i] => c.pop_slice(buf),
+                Some(c) if !stale[i] => c.pop_slice(&mut inter_in) / IN_CH,
                 _ => 0,
             };
-            buf[n..].fill(0.0);
-            note_peak(&shared.strip_peak[i], peak(buf));
+            let mut pk = 0.0f32;
+            for ch in 0..IN_CH {
+                let buf = &mut in_bufs[i * IN_CH + ch];
+                for (k, x) in buf.iter_mut().enumerate() {
+                    *x = if k < n { inter_in[k * IN_CH + ch] } else { 0.0 };
+                }
+                pk = pk.max(peak(buf));
+            }
+            note_peak(&shared.strip_peak[i], pk);
         }
         {
             let mut in_refs: Vec<&mut [f32]> = in_bufs.iter_mut().map(|b| &mut b[..]).collect();
@@ -548,15 +591,25 @@ fn mix_loop(
             dsp.run(&graph, &mut in_refs, &mut out_refs);
         }
         for (b, p) in outs.iter_mut().enumerate() {
-            note_peak(&shared.bus_peak[b], peak(&out_bufs[b]));
+            let q = &out_bufs[b * OUT_CH..(b + 1) * OUT_CH];
+            let pk = (0..BLOCK).fold(0.0f32, |m, k| {
+                m.max(fold(q[0][k], q[2][k]).abs())
+                    .max(fold(q[1][k], q[3][k]).abs())
+            });
+            note_peak(&shared.bus_peak[b], pk);
             if let Some(p) = p {
                 if !out_stale[b] {
-                    p.push_slice(&out_bufs[b]);
+                    for k in 0..BLOCK {
+                        for ch in 0..OUT_CH {
+                            inter_out[k * OUT_CH + ch] = q[ch][k];
+                        }
+                    }
+                    p.push_slice(&inter_out);
                 }
             }
         }
         for v in vban.iter_mut() {
-            v.send(&out_bufs[v.bus]);
+            v.send(&out_bufs[v.bus * OUT_CH..(v.bus + 1) * OUT_CH]);
         }
     }
 }
@@ -684,12 +737,15 @@ mod tests {
         let (mut ins, mut outs) = rings();
         ins[0] = Some(in_c);
         outs[0] = Some(out_p);
-        assert_eq!(in_p.push_slice(&[0.5f32; BLOCK]), BLOCK);
-        run_until(&shared, ins, outs, &mut out_c, BLOCK);
+        assert_eq!(in_p.push_slice(&[0.5f32; BLOCK * IN_CH]), BLOCK * IN_CH);
+        run_until(&shared, ins, outs, &mut out_c, BLOCK * OUT_CH);
 
-        let mut got = [0.0f32; BLOCK];
-        assert_eq!(out_c.pop_slice(&mut got), BLOCK);
-        assert!(got.iter().all(|&s| (s - 0.5).abs() < 1e-6));
+        let mut got = [0.0f32; BLOCK * OUT_CH];
+        assert_eq!(out_c.pop_slice(&mut got), BLOCK * OUT_CH);
+        // centred: front and back each carry half, so a stereo device hears 0.5 per side
+        assert!(got.chunks(OUT_CH).all(
+            |f| (fold(f[0], f[2]) - 0.5).abs() < 1e-6 && (fold(f[1], f[3]) - 0.5).abs() < 1e-6
+        ));
         assert!(shared.take_peaks().1[0] > 0.49);
     }
 
@@ -705,9 +761,9 @@ mod tests {
         ins[0] = Some(in_c);
         ins[1] = Some(dead_c);
         outs[0] = Some(out_p);
-        in_p.push_slice(&[0.5f32; BLOCK * 3]);
-        run_until(&shared, ins, outs, &mut out_c, BLOCK * 3);
-        assert_eq!(out_c.occupied_len(), BLOCK * 3);
+        in_p.push_slice(&[0.5f32; BLOCK * 3 * IN_CH]);
+        run_until(&shared, ins, outs, &mut out_c, BLOCK * 3 * OUT_CH);
+        assert_eq!(out_c.occupied_len(), BLOCK * 3 * OUT_CH);
     }
 
     /// An output whose device stopped consuming must not starve the other outputs.
@@ -727,7 +783,7 @@ mod tests {
         outs[0] = Some(dead_p);
         outs[1] = Some(live_p);
         let blocks = out_target(DEFAULT_RATE) / BLOCK + 6; // more than the dead output can hold
-        in_p.push_slice(&vec![0.5f32; BLOCK * blocks]);
+        in_p.push_slice(&vec![0.5f32; BLOCK * blocks * IN_CH]);
 
         let running = Arc::new(AtomicBool::new(true));
         let (sh, r) = (shared.clone(), running.clone());
@@ -744,14 +800,35 @@ mod tests {
         });
         let mut got = 0;
         let t0 = Instant::now();
-        let mut buf = [0.0f32; BLOCK];
-        while got < BLOCK * blocks && t0.elapsed() < Duration::from_secs(3) {
+        let mut buf = [0.0f32; BLOCK * OUT_CH];
+        while got < BLOCK * blocks * OUT_CH && t0.elapsed() < Duration::from_secs(3) {
             got += live_c.pop_slice(&mut buf); // the live device keeps consuming
             thread::sleep(Duration::from_millis(1));
         }
         running.store(false, Ordering::Relaxed);
         h.join().unwrap();
-        assert_eq!(got, BLOCK * blocks);
+        assert_eq!(got, BLOCK * blocks * OUT_CH);
+    }
+
+    #[test]
+    fn bus_frames_map_to_every_device_layout() {
+        let q = [0.1, 0.2, 0.3, 0.4];
+        let map = |n: usize| {
+            let mut d = vec![9.0; n];
+            map_out(q, &mut d);
+            d
+        };
+        let r = |v: Vec<f32>| {
+            v.iter()
+                .map(|x| (x * 100.0).round() / 100.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(r(map(1)), [0.5]);
+        assert_eq!(r(map(2)), [0.4, 0.6]);
+        assert_eq!(map(4), q);
+        assert_eq!(map(6), [0.1, 0.2, 0.0, 0.0, 0.3, 0.4]);
+        assert_eq!(map(8), [0.1, 0.2, 0.0, 0.0, 0.3, 0.4, 0.0, 0.0]);
+        assert_eq!(r(map(3)), [0.4, 0.6, 0.0]);
     }
 
     /// Full engine, no audio devices: VBAN stream in -> strip 1 -> bus A1 -> VBAN stream out.

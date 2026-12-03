@@ -1,6 +1,7 @@
 //! VBAN network streams: receivers (reorder buffer, jitter prefill, timeouts) and senders,
 //! with live per-stream stats for the UI.
 use crate::{wake, Waker, BLOCK};
+use potato_core::{fold, IN_CH};
 use potato_core::{peak, Format};
 use potato_vban::{decode, max_frames, Packet, HEADER_LEN};
 use ringbuf::{traits::*, HeapProd};
@@ -189,7 +190,7 @@ impl Reorder {
 pub(crate) struct RxStream {
     pub name: String,
     pub from: Option<IpAddr>,
-    /// Frames to hold before playing: the jitter buffer.
+    /// Samples (interleaved stereo) to hold before playing: the jitter buffer.
     pub prefill: usize,
     pub prod: HeapProd<f32>,
     pub stat: Stat,
@@ -260,11 +261,11 @@ impl RxStream {
             st.jitter_ms += (d - st.jitter_ms) / 16.0;
         }
         self.prev = Some((now, p.counter, frames));
-        // Downmix to mono: strips are mono.
+        // Strips are stereo: first two channels, a mono stream on both sides.
         let mono: Vec<f32> = p
             .samples
             .chunks_exact(ch)
-            .map(|f| f.iter().sum::<f32>() / ch as f32)
+            .flat_map(|f| [f[0], *f.get(1).unwrap_or(&f[0])])
             .collect();
         st.peak = st.peak.max(peak(&mono));
         let (prod, hold, primed, prefill) = (
@@ -286,7 +287,7 @@ impl RxStream {
             }
         });
         (st.lost, st.late) = (self.reorder.lost, self.reorder.late);
-        st.buffer_ms = self.prod.occupied_len() as f32 * 1000.0 / rate as f32;
+        st.buffer_ms = (self.prod.occupied_len() / IN_CH) as f32 * 1000.0 / rate as f32;
     }
 }
 
@@ -331,11 +332,19 @@ pub(crate) struct TxStream {
 }
 
 impl TxStream {
-    /// Send one mixed block, split into as many packets as the 1436-byte limit needs.
-    pub fn send(&mut self, block: &[f32; BLOCK]) {
+    /// Send one mixed block (a bus's [front L, front R, back L, back R]), folded to stereo
+    /// (or mono for 1 channel), split into as many packets as the 1436-byte limit needs.
+    pub fn send(&mut self, bus: &[[f32; BLOCK]]) {
+        let lr: Vec<[f32; 2]> = (0..BLOCK)
+            .map(|k| [fold(bus[0][k], bus[2][k]), fold(bus[1][k], bus[3][k])])
+            .collect();
         let mut st = self.stat.lock().unwrap();
-        st.peak = st.peak.max(peak(block));
-        for chunk in block.chunks(max_frames(self.channels, self.format)) {
+        st.peak = st.peak.max(
+            lr.iter()
+                .fold(0.0f32, |m, f| m.max(f[0].abs()).max(f[1].abs())),
+        );
+        let chans = self.channels;
+        for chunk in lr.chunks(max_frames(chans, self.format)) {
             let pkt = Packet {
                 sample_rate: self.rate,
                 channels: self.channels,
@@ -344,7 +353,10 @@ impl TxStream {
                 counter: self.counter,
                 samples: chunk
                     .iter()
-                    .flat_map(|&s| std::iter::repeat_n(s, self.channels))
+                    .flat_map(|f| {
+                        let mono = (f[0] + f[1]) * 0.5;
+                        (0..chans).map(move |c| if chans == 1 { mono } else { f[c % 2] })
+                    })
                     .collect(),
             };
             self.counter = self.counter.wrapping_add(1);

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod dsp;
-pub use dsp::{Band, BandKind, Comp, Eq, Gate, Limiter, Processor};
+pub use dsp::{Band, BandKind, Comp, Eq, Gate, Limiter, Modulation, Processor, Tone, Xy};
 
 /// 5 hardware + 3 virtual inputs.
 pub const STRIPS: usize = 8;
@@ -12,6 +12,12 @@ pub const BUSES: usize = 8;
 /// Strips `HW_STRIPS..STRIPS` and buses `HW_BUSES..BUSES` are the virtual ones (In 6-8, B1-B3).
 pub const HW_STRIPS: usize = 5;
 pub const HW_BUSES: usize = 5;
+/// Channels per strip: left, right (mono devices fill both).
+pub const IN_CH: usize = 2;
+/// Channels per bus: front left, front right, back left, back right. Stereo devices get
+/// front + back folded together, so the Position panel's front/back axis only changes the
+/// sound on 4+ channel (quad, 5.1, 7.1) outputs.
+pub const OUT_CH: usize = 4;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -23,6 +29,14 @@ pub struct Strip {
     pub routes: [bool; BUSES],
     pub gate: Gate,
     pub comp: Comp,
+    /// Bass / mid / treble.
+    pub tone: Tone,
+    /// Color panel: x dark..bright tilt, y thin..warm body.
+    pub color: Xy,
+    /// Modulation panel (chorus): x speed, y depth (-1 = off).
+    pub modulation: Modulation,
+    /// Position panel: x pan left..right, y front..back.
+    pub position: Xy,
 }
 
 impl Default for Strip {
@@ -34,6 +48,10 @@ impl Default for Strip {
             routes: [false; BUSES],
             gate: Gate::default(),
             comp: Comp::default(),
+            tone: Tone::default(),
+            color: Xy::default(),
+            modulation: Modulation::default(),
+            position: Xy::default(),
         }
     }
 }
@@ -45,6 +63,7 @@ pub struct Bus {
     pub mute: bool,
     pub eq: Eq,
     pub limiter: Limiter,
+    pub tone: Tone,
 }
 
 impl Default for Bus {
@@ -54,6 +73,7 @@ impl Default for Bus {
             mute: false,
             eq: Eq::default(),
             limiter: Limiter::default(),
+            tone: Tone::default(),
         }
     }
 }
@@ -115,7 +135,7 @@ pub struct VbanOut {
     pub to: String,
     pub name: String,
     pub format: Format,
-    /// The bus is mono; it is copied to every channel (2 suits stereo receivers).
+    /// 1 = mono fold-down; 2+ = stereo, repeated L, R, L, R... over the channels.
     pub channels: usize,
 }
 
@@ -131,14 +151,35 @@ impl Default for VbanOut {
     }
 }
 
+/// A front and a back channel folded together for a stereo or mono device, clamped.
+pub fn fold(front: f32, back: f32) -> f32 {
+    (front + back).clamp(-1.0, 1.0)
+}
+
+/// Gains for one strip into a bus's [front L, front R, back L, back R], from its left and
+/// right channels. Balance law for pan (centre = unity, so a centred strip keeps its level) and
+/// a linear front/back crossfade (front + back = 1, so stereo fold-down never changes level).
+pub fn position_gains(p: Xy) -> [[f32; IN_CH]; OUT_CH] {
+    let (x, y) = (p.x.clamp(-1.0, 1.0), p.y.clamp(-1.0, 1.0));
+    let (gl, gr) = ((1.0 - x).min(1.0), (1.0 + x).min(1.0));
+    let back = (y + 1.0) / 2.0;
+    let front = 1.0 - back;
+    [
+        [gl * front, 0.0],
+        [0.0, gr * front],
+        [gl * back, 0.0],
+        [0.0, gr * back],
+    ]
+}
+
 impl Graph {
-    /// Mix one block. `inputs[i]` is strip i's mono samples (missing = silence);
-    /// `outputs[b]` is bus b's buffer, fully overwritten.
+    /// Mix one block. `inputs[i * IN_CH + c]` is strip i's channel c (missing = silence);
+    /// `outputs[b * OUT_CH + c]` is bus b's channel c, fully overwritten.
     /// Clamps the bus output to [-1, 1] so a hot mix cannot wrap or blow up the device.
     pub fn mix(&self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
         self.sum_into(inputs, outputs);
-        for (b, out) in outputs.iter_mut().enumerate() {
-            let bus = self.buses[b];
+        for (k, out) in outputs.iter_mut().enumerate() {
+            let bus = self.buses[k / OUT_CH];
             let gain = if bus.mute { 0.0 } else { bus.gain };
             for s in out.iter_mut() {
                 *s = (*s * gain).clamp(-1.0, 1.0);
@@ -146,8 +187,8 @@ impl Graph {
         }
     }
 
-    /// Sum audible strips into the buses they route to (strip gain, mute and solo applied).
-    /// Bus gain, mute and clamping are left to the caller (`mix` or `dsp::Processor`).
+    /// Sum audible strips into the buses they route to (strip gain, mute, solo and position
+    /// applied). Bus gain, mute and clamping are left to the caller (`mix` or `dsp::Processor`).
     pub fn sum_into(&self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
         for out in outputs.iter_mut() {
             out.fill(0.0);
@@ -158,13 +199,19 @@ impl Graph {
             if !audible {
                 continue;
             }
-            let input = inputs.get(i).copied().unwrap_or(&[]);
-            for (b, out) in outputs.iter_mut().enumerate() {
-                if !strip.routes[b] {
+            let ch = |c: usize| inputs.get(i * IN_CH + c).copied().unwrap_or(&[]);
+            let pg = position_gains(strip.position);
+            for (k, out) in outputs.iter_mut().enumerate() {
+                if !strip.routes[k / OUT_CH] {
                     continue;
                 }
-                for (o, &x) in out.iter_mut().zip(input) {
-                    *o += x * strip.gain;
+                for (c, g) in pg[k % OUT_CH].iter().enumerate() {
+                    let g = g * strip.gain;
+                    if g != 0.0 {
+                        for (o, &x) in out.iter_mut().zip(ch(c)) {
+                            *o += x * g;
+                        }
+                    }
                 }
             }
         }
@@ -180,12 +227,25 @@ pub fn peak(block: &[f32]) -> f32 {
 mod tests {
     use super::*;
 
-    fn mix_one(g: &Graph, input: &[f32]) -> Vec<Vec<f32>> {
-        let inputs: Vec<&[f32]> = vec![input];
-        let mut bufs = vec![vec![0.0f32; input.len()]; BUSES];
+    /// Mix one mono signal (both channels of strip 0, or strips 0 and 1 for two inputs);
+    /// returns each bus folded to stereo-left (front L + back L).
+    fn mix_strips(g: &Graph, sigs: &[&[f32]]) -> Vec<Vec<f32>> {
+        let n = sigs[0].len();
+        let inputs: Vec<&[f32]> = sigs.iter().flat_map(|s| [*s, *s]).collect();
+        let mut bufs = vec![vec![0.0f32; n]; BUSES * OUT_CH];
         let mut outs: Vec<&mut [f32]> = bufs.iter_mut().map(|v| v.as_mut_slice()).collect();
         g.mix(&inputs, &mut outs);
-        bufs
+        (0..BUSES)
+            .map(|b| {
+                (0..n)
+                    .map(|k| fold(bufs[b * OUT_CH][k], bufs[b * OUT_CH + 2][k]))
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn mix_one(g: &Graph, input: &[f32]) -> Vec<Vec<f32>> {
+        mix_strips(g, &[input])
     }
 
     #[test]
@@ -212,11 +272,8 @@ mod tests {
         g.strips[0].routes[0] = true;
         g.strips[1].routes[0] = true;
         g.strips[1].solo = true;
-        let (a, b): (&[f32], &[f32]) = (&[1.0], &[0.25]);
-        let mut bufs = vec![vec![0.0f32; 1]; BUSES];
-        let mut outs: Vec<&mut [f32]> = bufs.iter_mut().map(|v| v.as_mut_slice()).collect();
-        g.mix(&[a, b], &mut outs);
-        assert_eq!(outs[0][0], 0.25); // strip 0 (1.0) is silenced by strip 1's solo
+        let out = mix_strips(&g, &[&[1.0], &[0.25]]);
+        assert_eq!(out[0][0], 0.25); // strip 0 (1.0) is silenced by strip 1's solo
     }
 
     #[test]
@@ -227,19 +284,35 @@ mod tests {
         assert_eq!(mix_one(&g, &[1.0])[0], vec![1.0]);
     }
 
+    #[test]
+    fn position_pans_and_keeps_stereo_level() {
+        let at = |x, y| position_gains(Xy { x, y });
+        // centre: unity on both sides once front and back are folded
+        let c = at(0.0, 0.0);
+        assert_eq!((c[0][0] + c[2][0], c[1][1] + c[3][1]), (1.0, 1.0));
+        // hard left: right side silent, left untouched
+        let l = at(-1.0, 0.0);
+        assert_eq!((l[0][0] + l[2][0], l[1][1] + l[3][1]), (1.0, 0.0));
+        // front / back: all in one pair, fold-down level unchanged
+        let (f, b) = (at(0.0, -1.0), at(0.0, 1.0));
+        assert_eq!((f[0][0], f[2][0], b[0][0], b[2][0]), (1.0, 0.0, 0.0, 1.0));
+    }
+
     /// Presets saved before DSP and VBAN fields existed must still load, with defaults.
     #[test]
     fn old_preset_json_still_loads() {
         let mut v = serde_json::to_value(Preset::default()).unwrap();
         for s in v["graph"]["strips"].as_array_mut().unwrap() {
             let o = s.as_object_mut().unwrap();
-            o.remove("gate");
-            o.remove("comp");
+            for k in ["gate", "comp", "tone", "color", "modulation", "position"] {
+                o.remove(k);
+            }
         }
         for b in v["graph"]["buses"].as_array_mut().unwrap() {
             let o = b.as_object_mut().unwrap();
-            o.remove("eq");
-            o.remove("limiter");
+            for k in ["eq", "limiter", "tone"] {
+                o.remove(k);
+            }
         }
         let o = v.as_object_mut().unwrap();
         o.remove("vban_in");

@@ -1,7 +1,8 @@
-//! Per-strip dynamics (gate, compressor) and per-bus EQ and limiter.
+//! Per-strip dynamics (gate, compressor), tone, color and modulation (chorus); per-bus tone,
+//! EQ and limiter. Stereo strips and 4-channel buses; dynamics are linked across channels.
 //! Textbook DSP: RBJ "Audio EQ Cookbook" biquads and feed-forward peak envelope followers.
 //! Config types live in the `Graph` (Copy, serde); runtime state lives in `Processor`.
-use crate::{Graph, BUSES, STRIPS};
+use crate::{Graph, BUSES, IN_CH, OUT_CH, STRIPS};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 
@@ -68,6 +69,146 @@ impl Default for Comp {
             attack_ms: 10.0,
             release_ms: 100.0,
             makeup_db: 0.0,
+        }
+    }
+}
+
+/// Bass / mid / treble in dB (-12..+12).
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Tone {
+    pub bass: f32,
+    pub mid: f32,
+    pub treble: f32,
+}
+
+impl Tone {
+    fn bands(&self) -> Option<[Band; 3]> {
+        let t = |g: f32| g.clamp(-12.0, 12.0);
+        (*self != Tone::default()).then(|| {
+            [
+                Band {
+                    kind: BandKind::LowShelf,
+                    freq: 120.0,
+                    gain_db: t(self.bass),
+                    q: 0.707,
+                },
+                Band {
+                    kind: BandKind::Peak,
+                    freq: 1000.0,
+                    gain_db: t(self.mid),
+                    q: 0.8,
+                },
+                Band {
+                    kind: BandKind::HighShelf,
+                    freq: 6000.0,
+                    gain_db: t(self.treble),
+                    q: 0.707,
+                },
+            ]
+        })
+    }
+}
+
+/// A point on a 2D panel; both axes -1..1, centre = neutral.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Xy {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Xy {
+    /// Color panel as filters: x tilts dark..bright around 1 kHz, y thins/warms the low mids.
+    fn color_bands(&self) -> Option<[Band; 3]> {
+        let (x, y) = (self.x.clamp(-1.0, 1.0), self.y.clamp(-1.0, 1.0));
+        (x != 0.0 || y != 0.0).then(|| {
+            [
+                Band {
+                    kind: BandKind::LowShelf,
+                    freq: 400.0,
+                    gain_db: -6.0 * x,
+                    q: 0.707,
+                },
+                Band {
+                    kind: BandKind::HighShelf,
+                    freq: 2500.0,
+                    gain_db: 6.0 * x,
+                    q: 0.707,
+                },
+                Band {
+                    kind: BandKind::Peak,
+                    freq: 250.0,
+                    gain_db: 6.0 * y,
+                    q: 0.7,
+                },
+            ]
+        })
+    }
+}
+
+/// Modulation panel (chorus): x speed slow..fast, y depth (-1 = off .. 1 = deep).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Modulation {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Default for Modulation {
+    fn default() -> Self {
+        Modulation { x: 0.0, y: -1.0 }
+    }
+}
+
+/// Stereo chorus: a 12 ms delay swept by up to 6 ms, the two sides a quarter cycle apart.
+struct Chorus {
+    line: [Vec<f32>; IN_CH],
+    w: usize,
+    phase: f32,
+}
+
+impl Chorus {
+    fn new(rate: f32) -> Self {
+        let n = (0.05 * rate) as usize + 4;
+        Chorus {
+            line: [vec![0.0; n], vec![0.0; n]],
+            w: 0,
+            phase: 0.0,
+        }
+    }
+
+    fn run(&mut self, m: Modulation, rate: f32, ch: [&mut [f32]; IN_CH]) {
+        let depth = (m.y.clamp(-1.0, 1.0) + 1.0) / 2.0;
+        if depth <= 0.0 {
+            return;
+        }
+        let hz = 0.15 * 20f32.powf((m.x.clamp(-1.0, 1.0) + 1.0) / 2.0); // 0.15..3 Hz
+        let (base, sweep, mix) = (0.012 * rate, 0.006 * rate * depth, 0.5 * depth);
+        let n = self.line[0].len();
+        let [l, r] = ch;
+        for k in 0..l.len().min(r.len()) {
+            for (c, x) in [(0usize, &mut l[k]), (1, &mut r[k])] {
+                self.line[c][self.w] = *x;
+                let lfo = (2.0 * PI * (self.phase + 0.25 * c as f32)).sin();
+                let d = base + sweep * 0.5 * (1.0 + lfo);
+                let pos = (self.w as f32 - d).rem_euclid(n as f32);
+                let (i, f) = (pos as usize % n, pos.fract());
+                let wet = self.line[c][i] * (1.0 - f) + self.line[c][(i + 1) % n] * f;
+                *x = *x * (1.0 - mix) + wet * mix;
+            }
+            self.w = (self.w + 1) % n;
+            self.phase = (self.phase + hz / rate).fract();
+        }
+    }
+}
+
+/// Run `bands` through one channel's filters, in series.
+fn filter(fs: &mut [Biquad], bands: &[Band], rate: f32, buf: &mut [f32]) {
+    for (f, band) in fs.iter_mut().zip(bands) {
+        f.configure(band, rate);
+        for x in buf.iter_mut() {
+            *x = f.tick(*x);
         }
     }
 }
@@ -200,79 +341,116 @@ pub struct Processor {
     gate_env: [f32; STRIPS],
     gate_gain: [f32; STRIPS],
     comp_env: [f32; STRIPS],
-    eq: [[Biquad; 4]; BUSES],
+    strip_tone: [[[Biquad; 3]; IN_CH]; STRIPS],
+    strip_color: [[[Biquad; 3]; IN_CH]; STRIPS],
+    chorus: Vec<Chorus>,
+    bus_tone: [[[Biquad; 3]; OUT_CH]; BUSES],
+    eq: [[[Biquad; 4]; OUT_CH]; BUSES],
     lim_env: [f32; BUSES],
 }
 
 impl Processor {
     pub fn new(rate: u32) -> Self {
+        let r = rate as f32;
         Processor {
-            rate: rate as f32,
+            rate: r,
             gate_env: [0.0; STRIPS],
             gate_gain: [0.0; STRIPS],
             comp_env: [0.0; STRIPS],
-            eq: [[Biquad::default(); 4]; BUSES],
+            strip_tone: Default::default(),
+            strip_color: Default::default(),
+            chorus: (0..STRIPS).map(|_| Chorus::new(r)).collect(),
+            bus_tone: Default::default(),
+            eq: Default::default(),
             lim_env: [0.0; BUSES],
         }
     }
 
-    /// One block: strip dynamics in place on `inputs`, then mix, then per-bus
-    /// EQ -> gain/mute -> limiter -> clamp into `outputs`. With every processor disabled
-    /// this produces exactly what `Graph::mix` does.
+    /// One block. `inputs[i * IN_CH + c]` / `outputs[b * OUT_CH + c]` as in `Graph::mix`.
+    /// Strips: gate -> compressor -> tone -> color -> modulation, in place; then the mix
+    /// (gain, routing, position); then per bus: tone -> EQ -> gain/mute -> limiter -> clamp.
+    /// With every processor at its default this produces exactly what `Graph::mix` does.
     pub fn run(&mut self, g: &Graph, inputs: &mut [&mut [f32]], outputs: &mut [&mut [f32]]) {
         let r = self.rate;
-        for (i, buf) in inputs.iter_mut().enumerate().take(STRIPS) {
+        for (i, pair) in inputs.chunks_mut(IN_CH).enumerate().take(STRIPS) {
             let s = &g.strips[i];
+            let [l, rr] = pair else { continue };
+            let n = l.len().min(rr.len());
             if s.gate.enabled {
                 let (att, rel) = (coef(s.gate.attack_ms, r), coef(s.gate.release_ms, r));
                 let thr = db_to_lin(s.gate.threshold_db);
-                for x in buf.iter_mut() {
-                    follow(&mut self.gate_env[i], x.abs(), 0.0, rel);
+                for k in 0..n {
+                    follow(&mut self.gate_env[i], l[k].abs().max(rr[k].abs()), 0.0, rel);
                     let target = if self.gate_env[i] >= thr { 1.0 } else { 0.0 };
                     follow(&mut self.gate_gain[i], target, att, rel);
-                    *x *= self.gate_gain[i];
+                    l[k] *= self.gate_gain[i];
+                    rr[k] *= self.gate_gain[i];
                 }
             }
             if s.comp.enabled {
                 let (att, rel) = (coef(s.comp.attack_ms, r), coef(s.comp.release_ms, r));
                 let slope = 1.0 - 1.0 / s.comp.ratio.max(1.0);
-                for x in buf.iter_mut() {
-                    follow(&mut self.comp_env[i], x.abs(), att, rel);
+                for k in 0..n {
+                    follow(&mut self.comp_env[i], l[k].abs().max(rr[k].abs()), att, rel);
                     let over = lin_to_db(self.comp_env[i]) - s.comp.threshold_db;
                     let reduction = if over > 0.0 { over * slope } else { 0.0 };
-                    *x *= db_to_lin(s.comp.makeup_db - reduction);
+                    let gain = db_to_lin(s.comp.makeup_db - reduction);
+                    l[k] *= gain;
+                    rr[k] *= gain;
                 }
             }
+            for (bands, state) in [
+                (s.tone.bands(), &mut self.strip_tone[i]),
+                (s.color.color_bands(), &mut self.strip_color[i]),
+            ] {
+                if let Some(bands) = bands {
+                    filter(&mut state[0], &bands, r, l);
+                    filter(&mut state[1], &bands, r, rr);
+                }
+            }
+            self.chorus[i].run(s.modulation, r, [&mut l[..], &mut rr[..]]);
         }
         let views: Vec<&[f32]> = inputs.iter().map(|b| &**b).collect();
         g.sum_into(&views, outputs);
-        for (b, out) in outputs.iter_mut().enumerate().take(BUSES) {
+        for (b, chans) in outputs.chunks_mut(OUT_CH).enumerate().take(BUSES) {
             let bus = &g.buses[b];
-            if bus.eq.enabled {
-                for (f, band) in self.eq[b].iter_mut().zip(&bus.eq.bands) {
-                    f.configure(band, r);
-                    for x in out.iter_mut() {
-                        *x = f.tick(*x);
-                    }
-                }
-            }
             let gain = if bus.mute { 0.0 } else { bus.gain };
-            for x in out.iter_mut() {
-                *x *= gain;
+            let tone = bus.tone.bands();
+            for (c, out) in chans.iter_mut().enumerate() {
+                if let Some(bands) = &tone {
+                    filter(&mut self.bus_tone[b][c], bands, r, out);
+                }
+                if bus.eq.enabled {
+                    filter(&mut self.eq[b][c], &bus.eq.bands, r, out);
+                }
+                for x in out.iter_mut() {
+                    *x *= gain;
+                }
             }
             if bus.limiter.enabled {
                 let ceil = db_to_lin(bus.limiter.ceiling_db);
                 let rel = coef(LIMITER_RELEASE_MS, r);
-                for x in out.iter_mut() {
+                let n = chans.iter().map(|c| c.len()).min().unwrap_or(0);
+                for k in 0..n {
                     // Instant attack: the envelope is never below |x|, so |x| * ceil / env <= ceil.
-                    follow(&mut self.lim_env[b], x.abs(), 0.0, rel);
+                    // Every channel, and the stereo fold-down (front + back) a stereo device gets.
+                    let level = chans.iter().fold(0.0f32, |m, c| m.max(c[k].abs()));
+                    let level = level
+                        .max((chans[0][k] + chans[2][k]).abs())
+                        .max((chans[1][k] + chans[3][k]).abs());
+                    follow(&mut self.lim_env[b], level, 0.0, rel);
                     if self.lim_env[b] > ceil {
-                        *x *= ceil / self.lim_env[b];
+                        let g = ceil / self.lim_env[b];
+                        for c in chans.iter_mut() {
+                            c[k] *= g;
+                        }
                     }
                 }
             }
-            for x in out.iter_mut() {
-                *x = x.clamp(-1.0, 1.0);
+            for out in chans.iter_mut() {
+                for x in out.iter_mut() {
+                    *x = x.clamp(-1.0, 1.0);
+                }
             }
         }
     }
@@ -292,20 +470,37 @@ mod tests {
             .collect()
     }
 
-    /// Feed `signal` into strip 1 (routed to bus A1) block by block; return bus A1's output.
+    /// Feed `signal` into both channels of strip 1 (routed to bus A1) block by block; return
+    /// bus A1's left output folded to stereo (front L + back L).
     fn process(g: &Graph, signal: &[f32]) -> Vec<f32> {
+        process_lr(g, signal).0
+    }
+
+    fn process_lr(g: &Graph, signal: &[f32]) -> (Vec<f32>, Vec<f32>) {
         let mut p = Processor::new(RATE);
-        let mut out_all = Vec::with_capacity(signal.len());
+        let (mut left, mut right) = (Vec::new(), Vec::new());
         for chunk in signal.chunks(BLOCK) {
-            let mut ins: Vec<Vec<f32>> = vec![vec![0.0; chunk.len()]; STRIPS];
+            let mut ins: Vec<Vec<f32>> = vec![vec![0.0; chunk.len()]; STRIPS * IN_CH];
             ins[0].copy_from_slice(chunk);
-            let mut outs: Vec<Vec<f32>> = vec![vec![0.0; chunk.len()]; BUSES];
+            ins[1].copy_from_slice(chunk);
+            let mut outs: Vec<Vec<f32>> = vec![vec![0.0; chunk.len()]; BUSES * OUT_CH];
             let mut in_refs: Vec<&mut [f32]> = ins.iter_mut().map(|v| v.as_mut_slice()).collect();
             let mut out_refs: Vec<&mut [f32]> = outs.iter_mut().map(|v| v.as_mut_slice()).collect();
             p.run(g, &mut in_refs, &mut out_refs);
-            out_all.extend_from_slice(&outs[0]);
+            left.extend(
+                outs[0]
+                    .iter()
+                    .zip(&outs[2])
+                    .map(|(a, b)| crate::fold(*a, *b)),
+            );
+            right.extend(
+                outs[1]
+                    .iter()
+                    .zip(&outs[3])
+                    .map(|(a, b)| crate::fold(*a, *b)),
+            );
         }
-        out_all
+        (left, right)
     }
 
     fn routed() -> Graph {
@@ -398,6 +593,69 @@ mod tests {
         assert!(quiet < 1e-6, "quiet passed {quiet}");
         let loud = tail_peak(&process(&g, &sine(1000.0, 0.3, 0.5)));
         assert!((loud - 0.3).abs() < 0.005, "loud {loud}");
+    }
+
+    #[test]
+    fn tone_controls_shape_lows_mids_highs() {
+        let mut g = routed();
+        g.strips[0].tone = Tone {
+            bass: 6.0,
+            mid: -6.0,
+            treble: 0.0,
+        };
+        let gain_db = |f: f32| lin_to_db(tail_peak(&process(&g, &sine(f, 0.1, 0.5))) / 0.1);
+        assert!((gain_db(40.0) - 6.0).abs() < 0.7, "bass {}", gain_db(40.0));
+        assert!(
+            (gain_db(1000.0) + 6.0).abs() < 0.7,
+            "mid {}",
+            gain_db(1000.0)
+        );
+        g.strips[0].tone = Tone {
+            treble: -9.0,
+            ..Tone::default()
+        };
+        let gain_db = |f: f32| lin_to_db(tail_peak(&process(&g, &sine(f, 0.1, 0.5))) / 0.1);
+        assert!(
+            (gain_db(15000.0) + 9.0).abs() < 1.0,
+            "treble {}",
+            gain_db(15000.0)
+        );
+        assert!(
+            gain_db(100.0).abs() < 0.3,
+            "lows untouched {}",
+            gain_db(100.0)
+        );
+    }
+
+    #[test]
+    fn color_tilts_and_bus_tone_works() {
+        let mut g = routed();
+        g.strips[0].color = Xy { x: 1.0, y: 0.0 }; // bright
+        let db = |g: &Graph, f: f32| lin_to_db(tail_peak(&process(g, &sine(f, 0.1, 0.5))) / 0.1);
+        assert!(db(&g, 8000.0) > 4.0 && db(&g, 60.0) < -4.0);
+        let mut g = routed();
+        g.buses[0].tone.bass = -12.0;
+        assert!(db(&g, 40.0) < -10.0 && db(&g, 3000.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn modulation_off_is_bypass_and_on_changes_the_signal() {
+        let sig = sine(440.0, 0.3, 0.3);
+        let mut g = routed();
+        assert_eq!(process(&g, &sig), sig); // default modulation = off
+        g.strips[0].modulation = Modulation { x: 0.0, y: 1.0 };
+        let (l, r) = process_lr(&g, &sig);
+        assert!(l.iter().zip(&sig).any(|(a, b)| (a - b).abs() > 0.01));
+        assert!(l.iter().zip(&r).any(|(a, b)| (a - b).abs() > 0.001)); // stereo, not mono
+        assert!(crate::peak(&l) < 0.35);
+    }
+
+    #[test]
+    fn position_pans_hard_left() {
+        let mut g = routed();
+        g.strips[0].position = Xy { x: -1.0, y: 0.0 };
+        let (l, r) = process_lr(&g, &sine(440.0, 0.3, 0.05));
+        assert!(crate::peak(&l) > 0.29 && crate::peak(&r) == 0.0);
     }
 
     #[test]

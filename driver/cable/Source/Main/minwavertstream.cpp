@@ -1298,71 +1298,70 @@ NTSTATUS CMiniportWaveRTStream::SetFormat
 #pragma code_seg()
 
 //=============================================================================
-// OpenPotato loopback: whatever apps play into the speaker endpoint ("OpenPotato Cable
-// Input") comes out of the microphone endpoint ("OpenPotato Cable Output"). Both pins are
-// 48 kHz 16-bit stereo, so this is a byte ring. Globals live in nonpaged memory; the lock
-// is taken at <= DISPATCH_LEVEL. The ring holds at most LOOP_MAX (older audio is dropped,
-// bounding latency); capture waits for LOOP_PRIME before playing and re-primes after an
-// underrun, which absorbs the jitter between the two streams' position updates.
-// ponytail: no drift correction between render and capture timers (both run off QPC, so
-// drift is ~0); one cable instance per driver.
+// OpenPotato loopback: whatever apps play into a cable's speaker endpoint comes out of the
+// same cable's microphone endpoint (the ring lives in its adapter, see common.h). The ring holds
+// at most LOOP_MAX (older audio is dropped, bounding latency); capture waits for LOOP_PRIME
+// before playing and re-primes after an underrun, which absorbs the jitter between the two
+// streams' position updates.
+// ponytail: no drift correction between render and capture timers (both run off QPC).
 #pragma code_seg() // nonpaged: called from position updates at DISPATCH_LEVEL
-#define LOOP_BYTES  (48000 * 4)          // 1 s ring
-#define LOOP_PRIME  (48000 * 4 / 50)     // 20 ms
-#define LOOP_MAX    (48000 * 4 * 3 / 50) // 60 ms
-static BYTE       g_LoopBuf[LOOP_BYTES];
-static ULONG      g_LoopRead, g_LoopFill;
-static BOOLEAN    g_LoopPrimed;
-static KSPIN_LOCK g_LoopLock; // a zeroed KSPIN_LOCK is an initialised one
-
-static VOID LoopPut(_In_reads_bytes_(n) const BYTE* src, ULONG n)
+VOID LoopPut(_In_opt_ PLOOPBACK l, _In_reads_bytes_(n) const BYTE* src, ULONG n)
 {
+    if (!l)
+    {
+        return;
+    }
     KIRQL irql;
-    KeAcquireSpinLock(&g_LoopLock, &irql);
+    KeAcquireSpinLock(&l->Lock, &irql);
     for (ULONG done = 0; done < n;)
     {
-        ULONG w = (g_LoopRead + g_LoopFill) % LOOP_BYTES;
+        ULONG w = (l->Read + l->Fill) % LOOP_BYTES;
         ULONG run = min(n - done, LOOP_BYTES - w);
-        RtlCopyMemory(g_LoopBuf + w, src + done, run);
+        RtlCopyMemory(l->Buf + w, src + done, run);
         done += run;
-        g_LoopFill += run;
-        if (g_LoopFill > LOOP_BYTES) // overwrote the oldest bytes
+        l->Fill += run;
+        if (l->Fill > LOOP_BYTES) // overwrote the oldest bytes
         {
-            g_LoopRead = (g_LoopRead + g_LoopFill - LOOP_BYTES) % LOOP_BYTES;
-            g_LoopFill = LOOP_BYTES;
+            l->Read = (l->Read + l->Fill - LOOP_BYTES) % LOOP_BYTES;
+            l->Fill = LOOP_BYTES;
         }
     }
-    if (g_LoopFill > LOOP_MAX) // nobody is capturing, or capture fell behind: drop the oldest
+    if (l->Fill > LOOP_MAX) // nobody is capturing, or capture fell behind: drop the oldest
     {
-        g_LoopRead = (g_LoopRead + g_LoopFill - LOOP_MAX) % LOOP_BYTES;
-        g_LoopFill = LOOP_MAX;
+        l->Read = (l->Read + l->Fill - LOOP_MAX) % LOOP_BYTES;
+        l->Fill = LOOP_MAX;
     }
-    KeReleaseSpinLock(&g_LoopLock, irql);
+    KeReleaseSpinLock(&l->Lock, irql);
 }
 
-static VOID LoopTake(_Out_writes_bytes_(n) BYTE* dst, ULONG n)
+VOID LoopTake(_In_opt_ PLOOPBACK l, _Out_writes_bytes_(n) BYTE* dst, ULONG n)
 {
-    KIRQL irql;
-    KeAcquireSpinLock(&g_LoopLock, &irql);
-    if (!g_LoopPrimed && g_LoopFill >= LOOP_PRIME)
+    if (!l)
     {
-        g_LoopPrimed = TRUE;
+        RtlZeroMemory(dst, n);
+        return;
     }
-    ULONG got = g_LoopPrimed ? min(n, g_LoopFill) : 0;
+    KIRQL irql;
+    KeAcquireSpinLock(&l->Lock, &irql);
+    if (!l->Primed && l->Fill >= LOOP_PRIME)
+    {
+        l->Primed = TRUE;
+    }
+    ULONG got = l->Primed ? min(n, l->Fill) : 0;
     for (ULONG done = 0; done < got;)
     {
-        ULONG run = min(got - done, LOOP_BYTES - g_LoopRead);
-        RtlCopyMemory(dst + done, g_LoopBuf + g_LoopRead, run);
-        g_LoopRead = (g_LoopRead + run) % LOOP_BYTES;
-        g_LoopFill -= run;
+        ULONG run = min(got - done, LOOP_BYTES - l->Read);
+        RtlCopyMemory(dst + done, l->Buf + l->Read, run);
+        l->Read = (l->Read + run) % LOOP_BYTES;
+        l->Fill -= run;
         done += run;
     }
     if (got < n)
     {
         RtlZeroMemory(dst + got, n - got); // underrun: silence, then wait to re-prime
-        g_LoopPrimed = FALSE;
+        l->Primed = FALSE;
     }
-    KeReleaseSpinLock(&g_LoopLock, irql);
+    KeReleaseSpinLock(&l->Lock, irql);
 }
 
 //=============================================================================
@@ -1478,7 +1477,7 @@ ByteDisplacement - # of bytes to process.
     {
         ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
         
-        LoopTake(m_pDmaBuffer + bufferOffset, runWrite); // OpenPotato: capture plays the loopback
+        LoopTake(m_pMiniport->GetAdapterCommObj()->GetLoopback(), m_pDmaBuffer + bufferOffset, runWrite); // OpenPotato: capture plays the loopback
            	
         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
         ByteDisplacement -= runWrite;
@@ -1514,7 +1513,7 @@ ByteDisplacement - # of bytes to process.
         {
             m_SaveData.WriteData(m_pDmaBuffer + bufferOffset, runWrite);
         }
-        LoopPut(m_pDmaBuffer + bufferOffset, runWrite); // OpenPotato
+        LoopPut(m_pMiniport->GetAdapterCommObj()->GetLoopback(), m_pDmaBuffer + bufferOffset, runWrite); // OpenPotato
         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
         ByteDisplacement -= runWrite;
     }

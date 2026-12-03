@@ -321,6 +321,8 @@ pub(crate) fn receive(
 /// One outgoing stream carrying one bus, sent from the mixer thread.
 pub(crate) struct TxStream {
     pub bus: usize,
+    /// Some(i): carries input strip i instead of the bus (the mixer picks the source).
+    pub strip: Option<usize>,
     pub sock: UdpSocket,
     pub to: SocketAddr,
     pub name: String,

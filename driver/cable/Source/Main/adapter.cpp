@@ -238,6 +238,7 @@ Returns:
     //
     // Dump settings.
     //
+    g_DoNotCreateDataFiles = 1; // OpenPotato: never, whatever the registry says
     DPF(D_VERBOSE, ("DoNotCreateDataFiles: %u", g_DoNotCreateDataFiles));
     DPF(D_VERBOSE, ("DisableToneGenerator: %u", g_DisableToneGenerator));
 

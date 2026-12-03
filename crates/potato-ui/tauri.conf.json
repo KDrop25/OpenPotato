@@ -42,7 +42,8 @@
         "headerImage": "installer/header.bmp",
         "sidebarImage": "installer/sidebar.bmp",
         "startMenuFolder": "OpenPotato",
-        "compression": "lzma"
+        "compression": "lzma",
+        "installerHooks": "installer/hooks.nsh"
       }
     },
     "publisher": "OpenPotato contributors"

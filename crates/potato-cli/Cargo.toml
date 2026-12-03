@@ -1,0 +1,15 @@
+[package]
+name = "potato-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "potato-cli"
+path = "src/main.rs"
+
+[dependencies]
+potato-core.workspace = true
+potato-io.workspace = true
+potato-vban.workspace = true
+serde_json.workspace = true

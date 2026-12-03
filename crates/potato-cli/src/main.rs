@@ -22,12 +22,18 @@ fn main() -> Res<()> {
             let path = args.get(2).ok_or("usage: potato-cli run <preset.json>")?;
             let preset: Preset = serde_json::from_str(&fs::read_to_string(path)?)?;
             let shared = Arc::new(Shared::new(preset.graph));
-            let _engine = Engine::start(shared.clone(), &preset)?;
-            eprintln!("running; Ctrl+C to stop");
+            let engine = Engine::start(shared.clone(), &preset)?;
+            eprintln!("running at {} Hz; Ctrl+C to stop", engine.rate());
             loop {
                 thread::sleep(Duration::from_millis(500));
                 let (s, b) = shared.take_peaks();
                 eprintln!("strip peaks {:?}\nbus peaks   {:?}", round(&s), round(&b));
+                for n in engine.net_stats() {
+                    eprintln!(
+                        "vban {} {:?} {} {}: {} pkts, {} lost, {} late, jitter {:.2} ms",
+                        n.dir, n.name, n.state, n.peer, n.packets, n.lost, n.late, n.jitter_ms
+                    );
+                }
             }
         }
         Some("vban-tone") => {
@@ -54,7 +60,7 @@ fn round<const N: usize>(v: &[f32; N]) -> Vec<String> {
 /// Send 3 s of a 1 kHz tone as VBAN float32, mono, 256 frames per packet.
 /// The rate must match the receiving session's rate (it does not resample).
 fn vban_tone(to: &str, name: &str, rate: u32) -> Res<()> {
-    use potato_vban::{max_frames, send, Packet};
+    use potato_vban::{max_frames, send, Format, Packet};
     let sock = UdpSocket::bind("0.0.0.0:0")?;
     let to = to.parse()?;
     let total = rate as usize * 3;
@@ -63,7 +69,7 @@ fn vban_tone(to: &str, name: &str, rate: u32) -> Res<()> {
     let mut sent = 0;
     let start = std::time::Instant::now();
     while sent < total {
-        let frames = max_frames(1).min(total - sent);
+        let frames = max_frames(1, Format::Float32).min(total - sent);
         let samples: Vec<f32> = (0..frames)
             .map(|k| {
                 let t = (phase + k) as f32 / rate as f32;
@@ -76,6 +82,7 @@ fn vban_tone(to: &str, name: &str, rate: u32) -> Res<()> {
             &Packet {
                 sample_rate: rate,
                 channels: 1,
+                format: Format::Float32,
                 name: name.into(),
                 counter,
                 samples,

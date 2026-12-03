@@ -10,7 +10,8 @@ See `docs/DESIGN.md` for the architecture and its known limits.
 - 8 strips (5 hardware, 3 virtual) and 8 buses (A1-A5, B1-B3) with a full routing matrix,
   gain, mute, solo and peak meters.
 - Strip noise gate and compressor; bus 4-band EQ and limiter.
-- VBAN audio in (stream to strip) and out (bus to stream), checked against spec revision 13.
+- Network audio over VBAN (spec revision 13): incoming streams feed strips, buses go out as
+  streams, with reordering, a jitter buffer, timeouts, live stats and discovery. See `docs/network.md`.
 - Auto-assignment of installed virtual cables to the virtual strips and buses.
 - Presets as JSON; older presets keep loading as features are added.
 

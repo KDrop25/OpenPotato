@@ -1,7 +1,7 @@
 //! OpenPotato desktop UI (Tauri). Thin shell: all audio state lives in potato-io.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use potato_core::{Graph, Preset, BUSES, STRIPS};
-use potato_io::{list_devices, DeviceList, Engine, Shared};
+use potato_io::{list_devices, DeviceList, Engine, Heard, NetStat, Shared};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tauri::State;
@@ -71,6 +71,40 @@ fn meters(app: State<App>) -> Meters {
     Meters { strips, buses }
 }
 
+#[derive(Serialize)]
+struct Status {
+    running: bool,
+    rate: u32,
+    /// This PC's LAN address, for other machines to send streams to.
+    local_ip: Option<String>,
+    net: Vec<NetStat>,
+    heard: Vec<Heard>,
+}
+
+/// Engine state and live VBAN stream stats (the UI polls this a few times a second).
+#[tauri::command]
+fn status(app: State<App>) -> Cmd<Status> {
+    let eng = app.engine.lock().map_err(err)?;
+    // Connecting a UDP socket sends nothing; it only picks the outgoing interface.
+    let local_ip = std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| s.connect("192.0.2.1:9").and(s.local_addr()))
+        .ok()
+        .map(|a| a.ip().to_string());
+    Ok(Status {
+        running: eng.is_some(),
+        rate: eng.as_ref().map_or(0, Engine::rate),
+        local_ip,
+        net: eng.as_ref().map_or_else(Vec::new, Engine::net_stats),
+        heard: eng.as_ref().map_or_else(Vec::new, Engine::heard),
+    })
+}
+
+/// Listen on a UDP port for 1.5 s and list the VBAN streams heard (runs off the UI thread).
+#[tauri::command(async)]
+fn vban_scan(port: u16) -> Cmd<Vec<Heard>> {
+    potato_io::scan(port, std::time::Duration::from_millis(1500)).map_err(err)
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(App {
@@ -84,7 +118,9 @@ fn main() {
             stop,
             meters,
             normalize,
-            auto_assign_cables
+            auto_assign_cables,
+            status,
+            vban_scan
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenPotato");

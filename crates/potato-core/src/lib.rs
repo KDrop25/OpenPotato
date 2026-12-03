@@ -79,21 +79,56 @@ pub struct Preset {
     pub vban_out: Vec<VbanOut>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub use potato_vban::Format;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct VbanIn {
     pub strip: usize,
     /// Local UDP port to listen on (VBAN default 6980).
     pub port: u16,
     /// Stream name to accept; empty accepts any stream on the port.
     pub name: String,
+    /// Sender IP to accept; empty accepts any sender.
+    pub from: String,
+    /// Audio held back before playing (and after a dropout) to absorb network jitter.
+    pub jitter_ms: u32,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+impl Default for VbanIn {
+    fn default() -> Self {
+        VbanIn {
+            strip: 0,
+            port: potato_vban::PORT,
+            name: String::new(),
+            from: String::new(),
+            jitter_ms: 20,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct VbanOut {
     pub bus: usize,
     /// Destination "ip:port".
     pub to: String,
     pub name: String,
+    pub format: Format,
+    /// The bus is mono; it is copied to every channel (2 suits stereo receivers).
+    pub channels: usize,
+}
+
+impl Default for VbanOut {
+    fn default() -> Self {
+        VbanOut {
+            bus: 0,
+            to: format!("127.0.0.1:{}", potato_vban::PORT),
+            name: "Stream1".into(),
+            format: Format::Float32,
+            channels: 1,
+        }
+    }
 }
 
 impl Graph {
@@ -212,6 +247,16 @@ mod tests {
         let p: Preset = serde_json::from_value(v).unwrap();
         assert_eq!(p.graph, Graph::default());
         assert!(p.vban_in.is_empty() && p.vban_out.is_empty());
+        // Streams saved before format/channels/jitter existed get the defaults.
+        let p: Preset = serde_json::from_str(
+            r#"{"vban_in":[{"strip":5,"port":6980,"name":"a"}],"vban_out":[{"bus":5,"to":"10.0.0.2:6980","name":"b"}]}"#,
+        )
+        .unwrap();
+        assert_eq!((p.vban_in[0].strip, p.vban_in[0].jitter_ms), (5, 20));
+        assert_eq!(
+            (p.vban_out[0].format, p.vban_out[0].channels),
+            (Format::Float32, 1)
+        );
     }
 
     #[test]

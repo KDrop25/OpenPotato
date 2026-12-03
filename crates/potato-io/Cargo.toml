@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 potato-core.workspace = true
+potato-vban.workspace = true
 cpal = "0.18"
 ringbuf = "0.6"
 serde.workspace = true

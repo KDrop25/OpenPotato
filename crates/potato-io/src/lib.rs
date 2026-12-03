@@ -110,6 +110,17 @@ fn cable_key(dev: &str) -> &str {
     }
 }
 
+/// Drivers may name the two ends "X Input" / "X Output" (OpenPotato's own cable does);
+/// both ends pair as "x".
+fn pair_key(key: &str) -> String {
+    let k = key.to_lowercase();
+    let k = k
+        .strip_suffix(" input")
+        .or_else(|| k.strip_suffix(" output"))
+        .unwrap_or(&k);
+    k.trim().to_string()
+}
+
 /// VoiceMeeter's own virtual I/O is excluded: it only passes audio while VoiceMeeter runs.
 fn is_virtual(key: &str) -> bool {
     let k = key.to_lowercase();
@@ -128,7 +139,10 @@ pub fn find_cables(devs: &DeviceList) -> Vec<Cable> {
             if !is_virtual(key) {
                 return None;
             }
-            let capture = devs.inputs.iter().find(|i| cable_key(i) == key)?;
+            let capture = devs
+                .inputs
+                .iter()
+                .find(|i| pair_key(cable_key(i)) == pair_key(key))?;
             Some(Cable {
                 name: key.to_string(),
                 playback: out.clone(),
@@ -572,6 +586,27 @@ mod tests {
         assert_eq!(names, ["VB-Audio Cable D", "VB-Audio Cable C"]);
         assert_eq!(cables[0].playback, "CABLE-D Input (VB-Audio Cable D)");
         assert_eq!(cables[0].capture, "CABLE-D Output (VB-Audio Cable D)"); // not the renamed webcam
+    }
+
+    /// OpenPotato's own cable, under either naming Windows may use for its endpoints.
+    #[test]
+    fn pairs_openpotato_cable_ends() {
+        for (play, cap) in [
+            (
+                "Speakers (OpenPotato Virtual Cable)",
+                "Microphone (OpenPotato Virtual Cable)",
+            ),
+            (
+                "Speakers (OpenPotato Cable Input)",
+                "Microphone (OpenPotato Cable Output)",
+            ),
+        ] {
+            let mut devs = dev_machine();
+            devs.outputs.push(play.into());
+            devs.inputs.push(cap.into());
+            let c = find_cables(&devs).pop().unwrap();
+            assert_eq!((c.playback.as_str(), c.capture.as_str()), (play, cap));
+        }
     }
 
     #[test]

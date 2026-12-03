@@ -4,287 +4,201 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenPotato</title>
-<style>
-:root{--bg:#15171b;--panel:#1d2026;--ink:#e6e8ee;--muted:#8a909c;--accent:#4fb3a9;--warn:#e0785a;--line:#2a2f38}
-@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#f4f5f7;--panel:#fff;--ink:#1b1e24;--muted:#646b78;--accent:#23837b;--warn:#b5532f;--line:#dde1e8}}
-:root[data-theme="dark"]{--bg:#15171b;--panel:#1d2026;--ink:#e6e8ee;--muted:#8a909c;--accent:#4fb3a9;--warn:#e0785a;--line:#2a2f38}
-body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:13px/1.4 system-ui,"Segoe UI",sans-serif}
-h2{font-size:14px;margin:18px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
-.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
-button.on{background:var(--accent);color:#06201d;border-color:var(--accent)}
-button.primary{background:var(--accent);color:#06201d;border-color:var(--accent);font-weight:600}
-select,input[type=range]{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px}
-.row{display:grid;grid-template-columns:70px 220px 170px 34px 34px 140px 1fr;gap:8px;align-items:center;padding:6px 8px;background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:6px}
-.row.bus{grid-template-columns:70px 220px 170px 34px 140px}
-.row details{grid-column:1/-1;color:var(--muted)}
-.row summary{cursor:pointer;font-size:12px}
-.f{display:inline-flex;gap:4px;align-items:center;margin:3px 10px 3px 0;font-size:12px;color:var(--muted)}
-.f input[type=number]{width:72px}
-.band{display:block}
-.row.vb{grid-template-columns:80px 110px 170px 1fr 34px}
-input[type=number],input.txt{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px}
-.routes{display:flex;gap:6px;flex-wrap:wrap}
-.routes label{font-size:12px;color:var(--muted);display:flex;gap:3px;align-items:center}
-.meter{height:10px;background:var(--line);border-radius:5px;overflow:hidden}
-.meter i{display:block;height:100%;width:0;background:var(--accent);transition:width .08s linear}
-.meter i.hot{background:var(--warn)}
-#status{color:var(--muted);margin-left:auto}
-textarea{width:100%;min-height:120px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;font:12px ui-monospace,Consolas,monospace;box-sizing:border-box}
-@media (max-width:900px){.row,.row.bus{grid-template-columns:1fr;}}
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="bar">
-  <strong style="font-size:16px">OpenPotato</strong>
-  <button id="go" class="primary">Start</button>
-  <button id="cables" title="Put unused virtual cables on In 6-8 and B1-B3">Auto-assign virtual cables</button>
-  <span id="status">ready</span>
-</div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-mixer" viewBox="0 0 24 24"><path d="M6 4v16M12 4v16M18 4v16"/><rect x="4" y="13" width="4" height="3" rx="1" fill="currentColor"/><rect x="10" y="7" width="4" height="3" rx="1" fill="currentColor"/><rect x="16" y="11" width="4" height="3" rx="1" fill="currentColor"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5" fill="currentColor"/><rect x="4" y="14" width="6" height="6" rx="1.5" fill="currentColor"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></symbol>
+    <symbol id="i-network" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M12 7v5M12 12H5v5M12 12h7v5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="i-keys" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M17 10h.01M7 14h10"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+    <symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20 14.5 9.5M16 3v3M20.5 4.5l-2 2M21 9h-3M13 4.5l1.5 1.5"/></symbol>
+    <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.8"/><path d="M15.8 8.2a5.5 5.5 0 0 1 0 7.6M8.2 15.8a5.5 5.5 0 0 1 0-7.6M18.7 5.3a9.5 9.5 0 0 1 0 13.4M5.3 18.7a9.5 9.5 0 0 1 0-13.4"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V9M7 13.5l5-5 5 5M5 4h14"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></symbol>
+  </defs>
+</svg>
 
-<h2>Inputs (strips)</h2>
-<div id="strips"></div>
+<a class="skip" href="#main">Skip to content</a>
 
-<h2>Outputs (buses)</h2>
-<div id="buses"></div>
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mixer"/></svg>
+    <span>OpenPotato</span>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-mixer" data-view="mixer" aria-controls="view-mixer" aria-selected="true" title="Mixer (1)"><svg class="i" aria-hidden="true"><use href="#i-mixer"/></svg><span>Mixer</span></button>
+    <button role="tab" id="tab-routing" data-view="routing" aria-controls="view-routing" aria-selected="false" tabindex="-1" title="Routing (2)"><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg><span>Routing</span></button>
+    <button role="tab" id="tab-network" data-view="network" aria-controls="view-network" aria-selected="false" tabindex="-1" title="Network (3)"><svg class="i" aria-hidden="true"><use href="#i-network"/></svg><span>Network</span><span class="badge" id="net-count" hidden></span></button>
+    <button role="tab" id="tab-presets" data-view="presets" aria-controls="view-presets" aria-selected="false" tabindex="-1" title="Presets (4)"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Presets</span></button>
+  </nav>
+  <div class="session">
+    <span class="state" id="state" role="status" data-state="stopped"><i class="dot" aria-hidden="true"></i><span id="state-text">Stopped</span></span>
+    <button class="btn primary" id="go" aria-keyshortcuts="Control+Enter" title="Start or stop audio (Ctrl+Enter)"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg><span>Start</span></button>
+    <button class="icon-btn" id="theme" aria-label="Switch theme" title="Switch theme (T)"><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg></button>
+    <button class="icon-btn" id="help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg class="i" aria-hidden="true"><use href="#i-keys"/></svg></button>
+  </div>
+</header>
 
-<h2>VBAN streams</h2>
-<div id="vban"></div>
-<div class="bar"><button id="addIn">+ Incoming stream</button><button id="addOut">+ Outgoing stream</button></div>
+<main id="main" tabindex="-1">
+  <section class="view" id="view-mixer" role="tabpanel" aria-labelledby="tab-mixer">
+    <div class="sec-head">
+      <h2>Inputs</h2>
+      <p class="hint">Pick a device for each input, then light up the outputs it should play on.</p>
+      <button class="btn" id="cables" title="Put unused virtual cables on In 6–8 and B1–B3"><svg class="i" aria-hidden="true"><use href="#i-wand"/></svg><span>Auto-assign virtual cables</span></button>
+    </div>
+    <div class="strips" id="strips"></div>
+    <div class="sec-head">
+      <h2>Outputs</h2>
+      <p class="hint">A1–A5 are speakers and headphones; B1–B3 are virtual outputs other apps can record from.</p>
+    </div>
+    <div class="lanes" id="buses"></div>
+  </section>
 
-<h2>Preset</h2>
-<div class="bar"><button id="export">Export</button><button id="import">Import</button></div>
-<textarea id="json" spellcheck="false" placeholder="Export puts the preset here; paste a preset and press Import."></textarea>
+  <section class="view" id="view-routing" role="tabpanel" aria-labelledby="tab-routing" hidden>
+    <div class="sec-head">
+      <h2>Routing</h2>
+      <p class="hint">Each row is an input, each column an output. Click a cell to send that input there. Arrow keys move between cells.</p>
+    </div>
+    <p class="empty-inline" id="no-routes" hidden>Nothing is routed yet, so nothing will play. Click a cell to start.</p>
+    <div class="matrix-wrap" id="matrix"></div>
+  </section>
 
-<script>
-const { invoke } = window.__TAURI__.core;
-const BUS_LABELS = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3"];
-const $ = (s) => document.querySelector(s);
-const setStatus = (t) => ($("#status").textContent = t);
-let running = false;
-let devices = { inputs: [], outputs: [] };
-let preset = null; // filled from the backend's defaults at startup
+  <section class="view" id="view-network" role="tabpanel" aria-labelledby="tab-network" hidden>
+    <div class="sec-head">
+      <h2>Network audio</h2>
+      <p class="hint">Send and receive audio between computers on your network with VBAN.</p>
+    </div>
+    <div class="here">
+      <div><span class="label">This PC</span> <strong class="mono" id="my-ip">—</strong> <span class="muted">· default port 6980</span></div>
+      <button class="btn ghost sm" id="copy-ip"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy address</span></button>
+    </div>
+    <div class="net-cols">
+      <div>
+        <div class="sub-head"><h3>Incoming</h3><button class="btn sm" id="add-in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Add incoming stream</span></button></div>
+        <div id="net-in" class="stack"></div>
+        <div class="sub-head"><h3>Outgoing</h3><button class="btn sm" id="add-out"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Add outgoing stream</span></button></div>
+        <div id="net-out" class="stack"></div>
+      </div>
+      <aside class="side">
+        <div class="card">
+          <h3>Find streams</h3>
+          <p class="muted">Listen on a port for a moment and list the VBAN streams arriving there.</p>
+          <form class="row" id="scan-form">
+            <label class="vh" for="scan-port">Port to listen on</label>
+            <input id="scan-port" class="input mono" type="number" min="1" max="65535" value="6980" required>
+            <button class="btn" id="scan"><svg class="i" aria-hidden="true"><use href="#i-radar"/></svg><span>Listen</span></button>
+          </form>
+          <div id="heard" class="heard" aria-live="polite"></div>
+        </div>
+        <details class="card fw">
+          <summary><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg> Not receiving anything?</summary>
+          <ol>
+            <li>Both computers must be on the same network, and the sender must send to <span class="mono">this PC's address</span> and port.</li>
+            <li>Windows Firewall blocks incoming UDP until you allow it. Accept the prompt on first start, or run this in an admin PowerShell:</li>
+          </ol>
+          <pre class="mono" id="fw-cmd">New-NetFirewallRule -DisplayName "OpenPotato VBAN" -Direction Inbound -Protocol UDP -LocalPort 6980 -Action Allow -Profile Private</pre>
+          <button class="btn ghost sm" id="copy-fw"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy command</span></button>
+          <p class="muted">The stream's sample rate must match this session's rate.</p>
+        </details>
+      </aside>
+    </div>
+  </section>
 
-const num = (path, label, val, step = 1) =>
-  `<label class="f">${label}<input class="txt" type="number" step="${step}" value="${val}" data-path="${path}"></label>`;
-const tog = (path, label, on) =>
-  `<label class="f"><input type="checkbox" data-path="${path}" ${on ? "checked" : ""}><b>${label}</b></label>`;
+  <section class="view" id="view-presets" role="tabpanel" aria-labelledby="tab-presets" hidden>
+    <div class="sec-head">
+      <h2>Presets</h2>
+      <p class="hint">Your current setup is saved automatically. Name it to keep a version you can come back to.</p>
+    </div>
+    <form class="row card" id="save-form">
+      <label for="save-name">Preset name</label>
+      <input id="save-name" class="input" maxlength="60" placeholder="e.g. Streaming" required>
+      <button class="btn primary">Save current setup</button>
+    </form>
+    <div id="preset-list" class="stack"></div>
+    <div class="sub-head"><h3>Files</h3></div>
+    <div class="row wrap">
+      <button class="btn" id="export"><svg class="i" aria-hidden="true"><use href="#i-down"/></svg><span>Export to file</span></button>
+      <button class="btn" id="copy-json"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy as JSON</span></button>
+      <label class="btn" for="import-file"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg><span>Import from file</span></label>
+      <input type="file" id="import-file" accept=".json,application/json" class="vh">
+      <span class="spacer"></span>
+      <button class="btn ghost" id="rerun-setup">Run first-time setup again</button>
+      <button class="btn danger" id="reset">Reset to defaults</button>
+    </div>
+  </section>
+</main>
 
-function stripDsp(i, s) {
-  const p = `graph.strips.${i}`;
-  return `<details><summary>Gate / compressor</summary>
-    <div>${tog(`${p}.gate.enabled`, "Gate", s.gate.enabled)}
-      ${num(`${p}.gate.threshold_db`, "threshold dB", s.gate.threshold_db)}
-      ${num(`${p}.gate.attack_ms`, "attack ms", s.gate.attack_ms, 0.1)}
-      ${num(`${p}.gate.release_ms`, "release ms", s.gate.release_ms)}</div>
-    <div>${tog(`${p}.comp.enabled`, "Compressor", s.comp.enabled)}
-      ${num(`${p}.comp.threshold_db`, "threshold dB", s.comp.threshold_db)}
-      ${num(`${p}.comp.ratio`, "ratio", s.comp.ratio, 0.1)}
-      ${num(`${p}.comp.attack_ms`, "attack ms", s.comp.attack_ms, 0.1)}
-      ${num(`${p}.comp.release_ms`, "release ms", s.comp.release_ms)}
-      ${num(`${p}.comp.makeup_db`, "makeup dB", s.comp.makeup_db, 0.5)}</div>
-  </details>`;
-}
+<dialog class="drawer" id="fx" aria-labelledby="fx-title">
+  <div class="dlg-head">
+    <h2 id="fx-title">Effects</h2>
+    <button class="icon-btn" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="dlg-body" id="fx-body"></div>
+</dialog>
 
-function busDsp(i, b) {
-  const p = `graph.buses.${i}`;
-  const names = { LowShelf: "Low shelf", Peak: "Peak", HighShelf: "High shelf" };
-  return `<details><summary>EQ / limiter</summary>
-    <div>${tog(`${p}.eq.enabled`, "EQ", b.eq.enabled)}</div>
-    ${b.eq.bands.map((band, k) => `<span class="band"><span class="f">${names[band.kind] ?? band.kind}</span>
-      ${num(`${p}.eq.bands.${k}.freq`, "Hz", band.freq)}
-      ${num(`${p}.eq.bands.${k}.gain_db`, "dB", band.gain_db, 0.5)}
-      ${num(`${p}.eq.bands.${k}.q`, "Q", band.q, 0.05)}</span>`).join("")}
-    <div>${tog(`${p}.limiter.enabled`, "Limiter", b.limiter.enabled)}
-      ${num(`${p}.limiter.ceiling_db`, "ceiling dB", b.limiter.ceiling_db, 0.5)}</div>
-  </details>`;
-}
+<dialog class="modal" id="welcome" aria-labelledby="welcome-title">
+  <form method="dialog" id="welcome-form">
+    <div class="dlg-head"><h2 id="welcome-title">Welcome to OpenPotato</h2></div>
+    <div class="dlg-body">
+      <p>Let's set up the basics. Nothing plays until you press <strong>Start</strong>.</p>
+      <p class="found" id="found">Looking for audio devices…</p>
+      <div class="field"><label for="w-mic">Microphone → In 1</label><select id="w-mic" class="input"></select></div>
+      <div class="field"><label for="w-out">Speakers or headphones → A1</label><select id="w-out" class="input"></select></div>
+      <label class="check"><input type="checkbox" id="w-cables"> <span>Use virtual cables for In 6–8 and B1–B3 (<span id="w-ncables">0</span> found)</span></label>
+      <label class="check"><input type="checkbox" id="w-send"> <span>Send the microphone to B1, so a call or recording app can use it</span></label>
+    </div>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="skip">Skip</button>
+      <button class="btn primary" value="apply" id="w-apply">Set up mixer</button>
+    </div>
+  </form>
+</dialog>
 
-const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-const opts = (list, selected) =>
-  `<option value="">— none —</option>` +
-  list.map((n) => `<option value="${esc(n)}" ${n === selected ? "selected" : ""}>${esc(n)}</option>`).join("");
+<dialog class="modal" id="keys" aria-labelledby="keys-title">
+  <div class="dlg-head">
+    <h2 id="keys-title">Keyboard shortcuts</h2>
+    <button class="icon-btn" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="dlg-body">
+    <dl class="keys">
+      <dt><kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>Start or stop audio</dd>
+      <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Mixer, Routing, Network, Presets</dd>
+      <dt><kbd>M</kbd></dt><dd>Mute the selected input or output</dd>
+      <dt><kbd>S</kbd></dt><dd>Solo the selected input</dd>
+      <dt><kbd>E</kbd></dt><dd>Effects for the selected input or output</dd>
+      <dt><kbd>Ctrl</kbd> <kbd>S</kbd></dt><dd>Save the setup as a preset</dd>
+      <dt><kbd>T</kbd></dt><dd>Light or dark theme</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Close a panel</dd>
+      <dt>Double-click a fader</dt><dd>Back to 0 dB</dd>
+    </dl>
+  </div>
+</dialog>
 
-function renderStrips() {
-  $("#strips").innerHTML = preset.graph.strips
-    .map((s, i) => `
-      <div class="row">
-        <b>In ${i + 1}</b>
-        <select data-in="${i}">${opts(devices.inputs, preset.inputs[i])}</select>
-        <input type="range" min="0" max="2" step="0.01" value="${s.gain}" data-sg="${i}">
-        <button data-sm="${i}" class="${s.mute ? "on" : ""}">M</button>
-        <button data-ss="${i}" class="${s.solo ? "on" : ""}">S</button>
-        <div class="meter"><i id="ms${i}"></i></div>
-        <div class="routes">${BUS_LABELS.map((l, b) =>
-          `<label><input type="checkbox" data-rt="${i}-${b}" ${s.routes[b] ? "checked" : ""}>${l}</label>`).join("")}</div>
-        ${stripDsp(i, s)}
-      </div>`).join("");
-}
+<dialog class="modal" id="confirm" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <div class="dlg-head"><h2 id="confirm-title">Are you sure?</h2></div>
+    <div class="dlg-body"><p id="confirm-text"></p></div>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="no">Cancel</button>
+      <button class="btn danger" value="yes" id="confirm-yes">Confirm</button>
+    </div>
+  </form>
+</dialog>
 
-function renderBuses() {
-  $("#buses").innerHTML = preset.graph.buses
-    .map((b, i) => `
-      <div class="row bus">
-        <b>${BUS_LABELS[i]}</b>
-        <select data-out="${i}">${opts(devices.outputs, preset.outputs[i])}</select>
-        <input type="range" min="0" max="2" step="0.01" value="${b.gain}" data-bg="${i}">
-        <button data-bm="${i}" class="${b.mute ? "on" : ""}">M</button>
-        <div class="meter"><i id="mb${i}"></i></div>
-        ${busDsp(i, b)}
-      </div>`).join("");
-}
-
-function renderVban() {
-  const stripOpts = (sel) => Array.from({ length: 8 }, (_, i) => `<option value="${i}" ${i === sel ? "selected" : ""}>In ${i + 1}</option>`).join("");
-  const busOpts = (sel) => BUS_LABELS.map((l, i) => `<option value="${i}" ${i === sel ? "selected" : ""}>${l}</option>`).join("");
-  $("#vban").innerHTML =
-    preset.vban_in.map((v, k) => `
-      <div class="row vb">
-        <b>VBAN in</b>
-        <select data-vi="${k}-strip">${stripOpts(v.strip)}</select>
-        <input class="txt" data-vi="${k}-port" type="number" min="1" max="65535" value="${v.port}" title="local UDP port">
-        <input class="txt" data-vi="${k}-name" maxlength="16" placeholder="stream name (empty = any)" value="${esc(v.name)}">
-        <button data-vdel="in-${k}" title="remove">✕</button>
-      </div>`).join("") +
-    preset.vban_out.map((v, k) => `
-      <div class="row vb">
-        <b>VBAN out</b>
-        <select data-vo="${k}-bus">${busOpts(v.bus)}</select>
-        <input class="txt" data-vo="${k}-to" placeholder="ip:port" value="${esc(v.to)}">
-        <input class="txt" data-vo="${k}-name" maxlength="16" placeholder="stream name" value="${esc(v.name)}">
-        <button data-vdel="out-${k}" title="remove">✕</button>
-      </div>`).join("");
-}
-
-async function pushGraph() {
-  try { await invoke("set_graph", { graph: preset.graph }); }
-  catch (e) { setStatus("error: " + e); }
-}
-
-async function restartIfRunning() {
-  if (running) await start();
-}
-
-async function start() {
-  try {
-    await invoke("start", { preset });
-    running = true;
-    $("#go").textContent = "Stop";
-    $("#go").classList.add("on");
-    setStatus("running");
-  } catch (e) {
-    running = false;
-    $("#go").textContent = "Start";
-    $("#go").classList.remove("on");
-    setStatus("error: " + e);
-  }
-}
-
-async function stop() {
-  await invoke("stop");
-  running = false;
-  $("#go").textContent = "Start";
-  $("#go").classList.remove("on");
-  setStatus("stopped");
-}
-
-$("#go").addEventListener("click", () => (running ? stop() : start()));
-
-document.addEventListener("input", (ev) => {
-  const t = ev.target;
-  if (t.dataset.sg !== undefined) { preset.graph.strips[+t.dataset.sg].gain = +t.value; pushGraph(); }
-  if (t.dataset.bg !== undefined) { preset.graph.buses[+t.dataset.bg].gain = +t.value; pushGraph(); }
-});
-
-document.addEventListener("change", (ev) => {
-  const t = ev.target;
-  if (t.dataset.in !== undefined) { preset.inputs[+t.dataset.in] = t.value || null; restartIfRunning(); }
-  if (t.dataset.out !== undefined) { preset.outputs[+t.dataset.out] = t.value || null; restartIfRunning(); }
-  if (t.dataset.path !== undefined) {
-    const v = t.type === "checkbox" ? t.checked : +t.value;
-    if (t.type !== "checkbox" && !Number.isFinite(v)) return;
-    const keys = t.dataset.path.split(".");
-    let o = preset;
-    for (const k of keys.slice(0, -1)) o = o[k];
-    o[keys[keys.length - 1]] = v;
-    pushGraph();
-  }
-  if (t.dataset.vi !== undefined) {
-    const [k, f] = t.dataset.vi.split("-");
-    preset.vban_in[+k][f] = f === "name" ? t.value : +t.value; restartIfRunning();
-  }
-  if (t.dataset.vo !== undefined) {
-    const [k, f] = t.dataset.vo.split("-");
-    preset.vban_out[+k][f] = f === "bus" ? +t.value : t.value; restartIfRunning();
-  }
-  if (t.dataset.rt !== undefined) {
-    const [i, b] = t.dataset.rt.split("-").map(Number);
-    preset.graph.strips[i].routes[b] = t.checked; pushGraph();
-  }
-});
-
-document.addEventListener("click", (ev) => {
-  const t = ev.target;
-  if (t.dataset.sm !== undefined) { const s = preset.graph.strips[+t.dataset.sm]; s.mute = !s.mute; t.classList.toggle("on", s.mute); pushGraph(); }
-  if (t.dataset.ss !== undefined) { const s = preset.graph.strips[+t.dataset.ss]; s.solo = !s.solo; t.classList.toggle("on", s.solo); pushGraph(); }
-  if (t.dataset.vdel !== undefined) {
-    const [kind, k] = t.dataset.vdel.split("-");
-    (kind === "in" ? preset.vban_in : preset.vban_out).splice(+k, 1); renderVban(); restartIfRunning();
-  }
-  if (t.dataset.bm !== undefined) { const b = preset.graph.buses[+t.dataset.bm]; b.mute = !b.mute; t.classList.toggle("on", b.mute); pushGraph(); }
-});
-
-$("#cables").addEventListener("click", async () => {
-  try {
-    const [p, n] = await invoke("auto_assign_cables", { preset });
-    preset = p;
-    renderAll();
-    await pushGraph();
-    await restartIfRunning();
-    setStatus(n ? `assigned ${n} virtual cable end${n > 1 ? "s" : ""}` : "no free virtual cables found");
-  } catch (e) { setStatus("cable scan failed: " + e); }
-});
-
-$("#addIn").addEventListener("click", () => { preset.vban_in.push({ strip: 5, port: 6980, name: "" }); renderVban(); restartIfRunning(); });
-$("#addOut").addEventListener("click", () => { preset.vban_out.push({ bus: 5, to: "127.0.0.1:6980", name: "OpenPotato" }); renderVban(); restartIfRunning(); });
-
-$("#export").addEventListener("click", () => ($("#json").value = JSON.stringify(preset, null, 2)));
-$("#import").addEventListener("click", async () => {
-  try {
-    preset = await invoke("normalize", { preset: JSON.parse($("#json").value) });
-    renderAll();
-    await pushGraph();
-    await restartIfRunning();
-    setStatus("preset imported");
-  } catch (e) { setStatus("bad preset: " + e); }
-});
-
-function renderAll() { renderStrips(); renderBuses(); renderVban(); }
-
-async function pollMeters() {
-  try {
-    const m = await invoke("meters");
-    m.strips.forEach((v, i) => setMeter(`ms${i}`, v));
-    m.buses.forEach((v, i) => setMeter(`mb${i}`, v));
-  } catch (_) { /* engine not ready yet */ }
-}
-function setMeter(id, v) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.style.width = Math.min(100, v * 100) + "%";
-  el.classList.toggle("hot", v > 1);
-}
-
-(async () => {
-  preset = await invoke("normalize", { preset: {} });
-  try {
-    devices = await invoke("devices");
-    setStatus(`${devices.inputs.length} inputs, ${devices.outputs.length} outputs`);
-  } catch (e) { setStatus("device scan failed: " + e); }
-  renderAll();
-  await pushGraph();
-  setInterval(pollMeters, 80);
-})();
-</script>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="app.js"></script>
 </body>
 </html>

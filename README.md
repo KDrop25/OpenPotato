@@ -13,7 +13,11 @@ See `docs/DESIGN.md` for the architecture and its known limits.
 - Network audio over VBAN (spec revision 13): incoming streams feed strips, buses go out as
   streams, with reordering, a jitter buffer, timeouts, live stats and discovery. See `docs/network.md`.
 - Auto-assignment of installed virtual cables to the virtual strips and buses.
-- Presets as JSON; older presets keep loading as features are added.
+- Presets as JSON; older presets keep loading as features are added. The app autosaves the
+  session and keeps named presets.
+- UI: first-run setup, channel strips with segmented meters, one-click routing chips and a
+  routing matrix, an effects drawer, a Network panel, dark and light themes, keyboard
+  shortcuts (press `?` in the app).
 
 ## Install (Windows)
 

@@ -27,6 +27,23 @@ is derived from VB-Audio binaries, drivers, or copied code.
 - Mixing is gated: inputs are read only when a full block is queued, and outputs are filled only while they hold fewer than 1024 frames (about 21 ms). This bounds latency.
 - An input still short of a full block 20 ms after the others is marked stale and played as silence (not drained) until it holds a full block again. One dead device or network stream cannot freeze the mix.
 
+## DSP (`potato-core::dsp`)
+
+Signal path per block: strip input -> gate -> compressor -> strip gain/mute/solo -> routing sum
+-> bus EQ (4 bands) -> bus gain/mute -> limiter -> clamp [-1, 1].
+
+- Strips: noise gate (peak follower, attack/release on the gain) and a feed-forward
+  compressor (peak envelope, static curve `over * (1 - 1/ratio)`, makeup gain).
+- Buses: 4-band EQ (low shelf, two peaks, high shelf) from the RBJ Audio EQ Cookbook, and a
+  peak limiter with instant attack and 50 ms release (no look-ahead, so the ceiling is exact
+  but fast transients are flattened rather than shaped).
+- Config is plain data in `Graph` (live-editable from the UI); filter and envelope state lives in
+  `Processor`, owned by the mixer thread. Coefficients are rebuilt only when a band changes.
+- Tests check known answers: +6 dB peak at its centre (within 2%), shelf cut and pass bands,
+  compressor static gain, gate open/close, limiter ceiling, and that all-disabled DSP equals the
+  plain mix exactly.
+- Presets saved before these fields existed load with everything disabled (serde defaults).
+
 ## VBAN (spec revision 13, checked against the PDF)
 
 - `potato-vban`: PCM float32 only. Enforces the spec's 1436-byte data limit (`max_frames(ch)`), 16-byte stream names, PCM codec bits 4-7 = 0.

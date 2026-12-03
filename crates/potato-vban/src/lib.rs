@@ -42,7 +42,7 @@ fn bad(msg: &str) -> io::Error {
 
 pub fn encode(p: &Packet) -> io::Result<Vec<u8>> {
     let ch = p.channels;
-    if ch == 0 || ch > 256 || p.samples.is_empty() || p.samples.len() % ch != 0 {
+    if ch == 0 || ch > 256 || p.samples.is_empty() || !p.samples.len().is_multiple_of(ch) {
         return Err(bad("bad sample layout"));
     }
     let frames = p.samples.len() / ch;
@@ -100,7 +100,13 @@ pub fn decode(buf: &[u8]) -> io::Result<Packet> {
         .chunks_exact(4)
         .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
         .collect();
-    Ok(Packet { sample_rate, channels, name, counter, samples })
+    Ok(Packet {
+        sample_rate,
+        channels,
+        name,
+        counter,
+        samples,
+    })
 }
 
 pub fn send(sock: &UdpSocket, to: SocketAddr, p: &Packet) -> io::Result<()> {

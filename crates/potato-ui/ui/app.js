@@ -82,6 +82,7 @@ function setState(state, text) {
   const go = $("#go");
   go.setAttribute("aria-pressed", String(running));
   go.innerHTML = running ? `${icon("stop")}<span>Stop</span>` : `${icon("play")}<span>Start</span>`;
+  syncPower(); // easy.js
 }
 
 async function start() {
@@ -110,23 +111,46 @@ const toggleEngine = () => (running ? stop() : start());
 async function restartIfRunning() { save(); if (running) await start(); }
 
 // ---------- Mixer view ----------
+// Each input and output is a column card; cards are grouped hardware / virtual. Details
+// (tone, sound shaping, dynamics, EQ) live in the side panel opened with the sliders button or E.
+const BANDS = ["bass", "mid", "treble"];
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const chOf = (kind, i) => (kind === "strip" ? preset.graph.strips : preset.graph.buses)[i];
+
 function scaleHTML() {
   const at = (db) => ((db + 60) / 63) * 100;
   return [0, -12, -24, -48].map((d) => `<span style="bottom:${at(d)}%">${d}</span>`).join("");
 }
 
+// Three short vertical sliders on every card; double-click returns one to 0.
+function miniToneHTML(kind, i) {
+  const name = label(kind, i);
+  return `<div class="tone" role="group" aria-label="${name} tone">${BANDS.map((b) => {
+    const v = chOf(kind, i).tone[b];
+    return `<div><input type="range" class="mini" id="tn-${kind}-${i}-${b}" min="-12" max="12" step="0.5" value="${v}" data-path="graph.${kind}s.${i}.tone.${b}" data-unit="dB"
+      aria-label="${name} ${b}" aria-valuetext="${fmt(v, "dB")}" title="${cap(b)} (double-click for 0)"><span aria-hidden="true">${cap(b)}</span></div>`;
+  }).join("")}</div>`;
+}
+
+function fxButton(kind, i, active) {
+  const name = label(kind, i);
+  const what = kind === "strip" ? "tone, sound shaping, gate and compressor" : "tone, EQ and limiter";
+  return `<button class="icon-btn sm${active ? " active" : ""}" id="fxb-${kind}-${i}" data-fx="${kind}-${i}" aria-label="${name} details: ${what}" title="Details: ${what} (E)">${icon("sliders")}</button>`;
+}
+
 function stripHTML(s, i) {
   const vb = netIn(i);
-  const fx = s.gate.enabled || s.comp.enabled;
   const name = stripLabel(i);
+  const shaped = Object.keys(PADS).filter((k) => padOn(s, k)).map((k) => PADS[k].label);
   const src = vb
     ? `<p class="src" title="Fed by network stream ${esc(vb.name || "(any)")} on port ${vb.port}">${icon("network")}<span>${esc(vb.name || "Any stream")} :${vb.port}</span></p>`
     : `<label class="vh" for="dev-in-${i}">Input device for ${name}</label>
        <select id="dev-in-${i}" class="dev${preset.inputs[i] ? "" : " none"}" data-in="${i}" title="${esc(preset.inputs[i] || "No input device")}">${opts(devices.inputs, preset.inputs[i], "No input")}</select>`;
-  return `<article class="strip${i >= HW ? " virtual" : ""}" data-sel="strip-${i}" aria-labelledby="sn${i}">
-    <div class="strip-head">
-      <h3 id="sn${i}">${name}</h3><span class="tag">${i >= HW ? "Virtual" : "Hardware"}</span>
-      <button class="icon-btn sm${fx ? " active" : ""}" data-fx="strip-${i}" aria-label="${name} gate and compressor" title="Gate and compressor (E)">${icon("sliders")}</button>
+  return `<article class="ch strip" data-sel="strip-${i}" aria-labelledby="sn${i}">
+    <div class="ch-head">
+      <h3 id="sn${i}">${name}</h3>
+      ${shaped.length ? `<span class="shape-dot" title="Sound shaping on: ${shaped.join(", ")}"><span class="vh">Sound shaping on: ${shaped.join(", ")}</span></span>` : ""}
+      ${fxButton("strip", i, s.gate.enabled || s.comp.enabled)}
     </div>
     ${src}
     <div class="channel">
@@ -137,38 +161,46 @@ function stripHTML(s, i) {
         <div class="meter" aria-hidden="true"><i class="cover" id="ms${i}"></i><i class="hold" id="hs${i}"></i></div>
       </div>
     </div>
-    <output class="db" id="gs${i}">${dbText(s.gain)} dB</output>
+    <output class="db" id="gs${i}" data-db="strip-${i}">${dbText(s.gain)} dB</output>
     <div class="ms">
       <button class="tog mute" data-mute="strip-${i}" aria-pressed="${s.mute}" title="Mute (M)">M</button>
       <button class="tog solo" data-solo="${i}" aria-pressed="${s.solo}" title="Solo: hear only soloed inputs (S)">S</button>
     </div>
+    ${miniToneHTML("strip", i)}
     <div class="routes" role="group" aria-label="${name} plays on">
       ${BUS.map((b, k) => `<button class="tog" data-rt="${i}-${k}" aria-pressed="${s.routes[k]}" title="Send ${name} to ${b}${preset.outputs[k] ? ` (${esc(shortDev(preset.outputs[k]))})` : ""}">${b}</button>`).join("")}
     </div>
   </article>`;
 }
 
-function laneHTML(b, i) {
-  const fx = b.eq.enabled || b.limiter.enabled;
+function busHTML(b, i) {
   const nets = netOut(i);
-  return `<article class="lane${i >= HW ? " virtual" : ""}" data-sel="bus-${i}" aria-labelledby="bn${i}">
-    <div class="lane-id"><h3 id="bn${i}">${BUS[i]}</h3><span class="tag">${i >= HW ? "Virtual" : "Hardware"}</span>
-      ${nets.length ? `<span class="net-tag" title="Also sent over the network to ${esc(nets.map((n) => n.to).join(", "))}">${icon("network")}VBAN</span>` : ""}</div>
-    <div><label class="vh" for="dev-out-${i}">Output device for ${BUS[i]}</label>
-      <select id="dev-out-${i}" class="dev${preset.outputs[i] ? "" : " none"}" data-out="${i}" title="${esc(preset.outputs[i] || "No output device")}">${opts(devices.outputs, preset.outputs[i], "No output")}</select></div>
-    <div class="mix">
-      <div class="hmeter" aria-hidden="true"><i class="cover" id="mb${i}"></i><i class="hold" id="hb${i}"></i></div>
-      <input class="fader h" type="range" min="${FMIN}" max="${FMAX}" step="5" value="${toFader(b.gain)}" data-gain="bus-${i}" aria-label="${BUS[i]} volume" aria-valuetext="${dbText(b.gain)} dB" title="Volume (double-click for 0 dB)">
+  return `<article class="ch bus" data-sel="bus-${i}" aria-labelledby="bn${i}">
+    <div class="ch-head"><h3 id="bn${i}">${BUS[i]}</h3>
+      ${nets.length ? `<span class="net-tag" title="Also sent over the network to ${esc(nets.map((n) => n.to).join(", "))}">${icon("network")}VBAN</span>` : ""}
+      ${fxButton("bus", i, b.eq.enabled || b.limiter.enabled)}</div>
+    <label class="vh" for="dev-out-${i}">Output device for ${BUS[i]}</label>
+    <select id="dev-out-${i}" class="dev${preset.outputs[i] ? "" : " none"}" data-out="${i}" title="${esc(preset.outputs[i] || "No output device")}">${opts(devices.outputs, preset.outputs[i], "No output")}</select>
+    <div class="channel">
+      <input class="fader v" type="range" min="${FMIN}" max="${FMAX}" step="5" value="${toFader(b.gain)}" data-gain="bus-${i}" aria-label="${BUS[i]} volume" aria-valuetext="${dbText(b.gain)} dB" title="Volume (double-click for 0 dB)">
+      <div class="scale" aria-hidden="true">${scaleHTML()}</div>
+      <div class="meter-col"><span></span><div class="meter" aria-hidden="true"><i class="cover" id="mb${i}"></i><i class="hold" id="hb${i}"></i></div></div>
     </div>
-    <output class="db" id="gb${i}">${dbText(b.gain)} dB</output>
+    <output class="db" id="gb${i}" data-db="bus-${i}">${dbText(b.gain)} dB</output>
     <button class="tog mute" data-mute="bus-${i}" aria-pressed="${b.mute}" title="Mute (M)">M</button>
-    <button class="icon-btn sm${fx ? " active" : ""}" data-fx="bus-${i}" aria-label="${BUS[i]} EQ and limiter" title="EQ and limiter (E)">${icon("sliders")}</button>
+    ${miniToneHTML("bus", i)}
   </article>`;
 }
 
+const groupHTML = (title, sub, cards) => `<section class="group" style="--n:${cards.length}">
+  <h3 class="group-title">${title} <small>${sub}</small></h3><div class="cols">${cards.join("")}</div></section>`;
+
 function renderMixer() {
-  $("#strips").innerHTML = preset.graph.strips.map(stripHTML).join("");
-  $("#buses").innerHTML = preset.graph.buses.map(laneHTML).join("");
+  const S = preset.graph.strips.map(stripHTML), B = preset.graph.buses.map(busHTML);
+  $("#strips").innerHTML = groupHTML("Hardware", "In 1–5 · microphones and line-ins", S.slice(0, HW)) +
+    groupHTML("Virtual", "In 6–8 · apps through virtual cables", S.slice(HW));
+  $("#buses").innerHTML = groupHTML("Hardware", "A1–A5 · speakers and headphones", B.slice(0, HW)) +
+    groupHTML("Virtual", "B1–B3 · for calls and recording apps", B.slice(HW));
   markSel();
 }
 
@@ -250,12 +282,13 @@ function streamOutHTML(v, k) {
 
 function renderNetwork() {
   $("#net-in").innerHTML = preset.vban_in.length ? preset.vban_in.map(streamInHTML).join("") :
-    `<div class="empty"><strong>No incoming streams</strong><span>Receive audio another computer sends you. Use <em>Find streams</em> to see what is arriving, or add one by hand.</span></div>`;
+    `<div class="empty"><strong>No incoming streams</strong><span>Receive audio another computer sends you. Use <em>Find incoming streams</em> to see what is arriving, or add one by hand.</span></div>`;
   $("#net-out").innerHTML = preset.vban_out.length ? preset.vban_out.map(streamOutHTML).join("") :
     `<div class="empty"><strong>No outgoing streams</strong><span>Send any output (A1–B3) to another computer running OpenPotato or another VBAN app.</span></div>`;
   const n = preset.vban_in.length + preset.vban_out.length;
   $("#net-count").hidden = !n;
   $("#net-count").textContent = n;
+  renderBind(); // settings.js
 }
 
 const freeStrip = () => [5, 6, 7, 0, 1, 2, 3, 4].find((i) => !preset.inputs[i] && !netIn(i)) ?? 7;
@@ -319,7 +352,7 @@ function renderPresets() {
 
 async function loadPreset(p, what) {
   try {
-    preset = await invoke("normalize", { preset: p });
+    preset = withDefaults(await invoke("normalize", { preset: p }));
   } catch (e) {
     toast(`That preset could not be read: ${e}`, { kind: "err" });
     return false;
@@ -349,9 +382,9 @@ function confirmDialog(title, text, yes) {
   });
 }
 
-// ---------- Effects drawer ----------
-function slider(path, text, min, max, step, val, unit, log = false) {
-  const id = "fx-" + path.replace(/\./g, "-");
+// ---------- Channel detail panel (tone, sound shaping, dynamics, EQ) ----------
+function slider(path, text, min, max, step, val, unit, log = false, pre = "fx") {
+  const id = `${pre}-` + path.replace(/\./g, "-");
   const v = log ? Math.round((1000 * Math.log(val / 20)) / Math.log(1000)) : val;
   return `<div class="slider"><label for="${id}">${text}</label><output id="${id}-o" for="${id}">${fmt(val, unit)}</output>
     <input type="range" id="${id}" min="${log ? 0 : min}" max="${log ? 1000 : max}" step="${log ? 1 : step}" value="${v}" data-path="${path}" data-unit="${unit}"${log ? " data-log" : ""}></div>`;
@@ -363,11 +396,75 @@ function fmt(v, unit) {
   return `${+(+v).toFixed(1)} ${unit}`;
 }
 const sw = (path, text, on) => `<label class="switch"><span>${text}</span><input type="checkbox" role="switch" data-path="${path}"${on ? " checked" : ""}></label>`;
+const toneSliders = (kind, i, pre) => BANDS.map((b) => slider(`graph.${kind}s.${i}.tone.${b}`, cap(b), -12, 12, 0.5, chOf(kind, i).tone[b], "dB", false, pre)).join("");
+
+// XY pads on input strips. All values -1..1. `down` is the y value at the bottom edge.
+const PADS = {
+  color: { label: "Color", x: ["Dark", "Bright"], y: ["Thin", "Warm"], def: { x: 0, y: 0 }, down: -1,
+    hint: "Left makes the sound darker, right brighter. Up adds warm body, down thins it out." },
+  modulation: { label: "Modulation", x: ["Slow", "Fast"], y: ["Off", "Deep"], def: { x: 0, y: -1 }, down: -1,
+    hint: "The bottom edge is off. Move up for a deeper chorus; left and right set its speed." },
+  position: { label: "Position", x: ["Left", "Right"], y: ["Front", "Back"], def: { x: 0, y: 0 }, down: 1,
+    hint: "Left and right pan the sound. Front and back are only heard on 5.1 or 7.1 surround outputs; on stereo only left and right matter." },
+};
+let padTab = "color";
+const PAD_INSET = 14; // px; keeps the dot inside the pad at the edges (matches .xy-dot in CSS)
+const padOn = (s, k) => s[k].x !== PADS[k].def.x || s[k].y !== PADS[k].def.y;
+function padText(k, { x, y }) {
+  const p = PADS[k], pc = (v) => `${Math.round(Math.abs(v) * 100)}%`;
+  const side = (v, [lo, hi]) => (Math.abs(v) < 0.005 ? `${lo}–${hi} centre` : `${v < 0 ? lo : hi} ${pc(v)}`);
+  if (k === "modulation") return y <= -1 ? "Off" : `Depth ${pc((y + 1) / 2)}, speed ${pc((x + 1) / 2)}`;
+  return `${side(x, p.x)}, ${side(y, p.y)}`;
+}
+const padTop = (k, y) => ((PADS[k].down === -1 ? 1 - y : 1 + y) / 2) * 100;
+
+function padHTML(i) {
+  const s = preset.graph.strips[i], p = PADS[padTab], v = s[padTab];
+  const [top, bottom] = p.down === -1 ? [p.y[1], p.y[0]] : [p.y[0], p.y[1]];
+  return `<div class="pad-tabs" role="tablist" aria-label="Sound shaping">${Object.keys(PADS).map((k) =>
+      `<button role="tab" id="pt-${k}" data-padtab="${k}" aria-selected="${k === padTab}" aria-controls="pad-panel" tabindex="${k === padTab ? 0 : -1}">${PADS[k].label}${padOn(s, k) ? `<i class="shape-dot" aria-hidden="true"></i>` : ""}</button>`).join("")}</div>
+    <div id="pad-panel" role="tabpanel" aria-labelledby="pt-${padTab}" class="stack">
+      <div class="xy-wrap"><span class="ax t">${top}</span><span class="ax b">${bottom}</span><span class="ax l">${p.x[0]}</span><span class="ax r">${p.x[1]}</span>
+        <div class="xy${padOn(s, padTab) ? " on" : ""}" id="xy" role="slider" tabindex="0" data-xy="${i}.${padTab}" aria-label="${stripLabel(i)} ${p.label.toLowerCase()}"
+          aria-valuemin="-1" aria-valuemax="1" aria-valuenow="${v.x}" aria-valuetext="${padText(padTab, v)}" aria-describedby="xy-hint" title="Drag the dot. Arrow keys move it; double-click resets.">
+          <i class="xy-dot" style="--x:${(v.x + 1) / 2};--y:${padTop(padTab, v.y) / 100}"></i></div></div>
+      <p class="muted" id="xy-hint">${p.hint} Arrow keys move the dot.</p>
+      <div class="row"><output class="pad-val" id="xy-o">${padText(padTab, v)}</output><span class="spacer"></span><button class="btn sm" data-padreset="${i}">Reset ${p.label.toLowerCase()}</button></div>
+    </div>`;
+}
+
+function setPad(i, k, x, y) {
+  const c = (n) => Math.round(Math.max(-1, Math.min(1, n)) * 100) / 100;
+  const v = (preset.graph.strips[i][k] = { x: c(x), y: c(y) });
+  const pad = $("#xy");
+  if (pad) {
+    pad.setAttribute("aria-valuenow", v.x);
+    pad.setAttribute("aria-valuetext", padText(k, v));
+    pad.classList.toggle("on", padOn(preset.graph.strips[i], k));
+    const dot = $(".xy-dot", pad);
+    dot.style.setProperty("--x", (v.x + 1) / 2);
+    dot.style.setProperty("--y", padTop(k, v.y) / 100);
+    $("#xy-o").textContent = padText(k, v);
+  }
+  pushGraph();
+}
+
+function padFromPointer(e) {
+  const pad = e.target.closest(".xy");
+  const r = pad.getBoundingClientRect();
+  const [i, k] = pad.dataset.xy.split(".");
+  const fx = ((e.clientX - r.left - PAD_INSET) / (r.width - 2 * PAD_INSET)) * 2 - 1;
+  const fy = ((e.clientY - r.top - PAD_INSET) / (r.height - 2 * PAD_INSET)) * 2 - 1; // -1 top .. 1 bottom
+  setPad(+i, k, fx, PADS[k].down === -1 ? -fy : fy);
+}
 
 function fxHTML(kind, i) {
+  const tone = `<section class="fx-sec"><div class="row"><h3>Tone</h3><span class="spacer"></span><button class="btn sm ghost" data-tonereset="${kind}-${i}">Reset tone</button></div>
+    ${toneSliders(kind, i, "fx")}</section>`;
   if (kind === "strip") {
     const s = preset.graph.strips[i], p = `graph.strips.${i}`;
-    return `<section class="fx-sec${s.gate.enabled ? "" : " off"}">${sw(`${p}.gate.enabled`, "Noise gate", s.gate.enabled)}
+    return `${tone}<section class="fx-sec"><h3>Sound shaping</h3>${padHTML(i)}</section>
+      <section class="fx-sec${s.gate.enabled ? "" : " off"}">${sw(`${p}.gate.enabled`, "Noise gate", s.gate.enabled)}
         <p class="muted">Silences the input while it is quieter than the threshold, so background noise drops out between words.</p>
         ${slider(`${p}.gate.threshold_db`, "Threshold", -80, 0, 1, s.gate.threshold_db, "dB")}
         ${slider(`${p}.gate.attack_ms`, "Attack", 0.1, 50, 0.1, s.gate.attack_ms, "ms")}
@@ -382,7 +479,7 @@ function fxHTML(kind, i) {
   }
   const b = preset.graph.buses[i], p = `graph.buses.${i}`;
   const names = { LowShelf: "Low shelf", Peak: "Peak", HighShelf: "High shelf" };
-  return `<section class="fx-sec${b.eq.enabled ? "" : " off"}">${sw(`${p}.eq.enabled`, "Equalizer", b.eq.enabled)}
+  return `${tone}<section class="fx-sec${b.eq.enabled ? "" : " off"}">${sw(`${p}.eq.enabled`, "Equalizer", b.eq.enabled)}
       ${b.eq.bands.map((band, k) => `<div class="band"><h4>${k + 1} · ${names[band.kind] ?? band.kind}</h4>
         ${slider(`${p}.eq.bands.${k}.freq`, "Frequency", 20, 20000, 1, band.freq, "Hz", true)}
         ${slider(`${p}.eq.bands.${k}.gain_db`, "Gain", -18, 18, 0.5, band.gain_db, "dB")}
@@ -395,9 +492,19 @@ function fxHTML(kind, i) {
 function openFx(kind, i) {
   sel = { kind, i };
   markSel();
-  $("#fx-title").textContent = kind === "strip" ? `${stripLabel(i)} · gate and compressor` : `${BUS[i]} · EQ and limiter`;
+  const dev = shortDev(kind === "strip" ? preset.inputs[i] : preset.outputs[i]);
+  $("#fx-title").textContent = `${label(kind, i)}${dev ? ` · ${dev}` : ""}`;
   $("#fx-body").innerHTML = fxHTML(kind, i);
-  openDialog($("#fx"));
+  if (!$("#fx").open) openDialog($("#fx"));
+}
+const redrawFx = (focusId) => { openFx(sel.kind, sel.i); if (focusId) document.getElementById(focusId)?.focus(); };
+
+// Old presets and older engines may lack the newer fields.
+function withDefaults(p) {
+  for (const c of [...p.graph.strips, ...p.graph.buses]) c.tone ??= { bass: 0, mid: 0, treble: 0 };
+  for (const s of p.graph.strips) for (const k in PADS) s[k] ??= { ...PADS[k].def };
+  p.bind_ip ??= "";
+  return p;
 }
 
 function setPath(path, v) {
@@ -416,7 +523,7 @@ function openDialog(d) {
 for (const d of $$("dialog")) {
   d.addEventListener("close", () => { returnFocus?.focus?.(); returnFocus = null; });
   d.addEventListener("click", (e) => {
-    if (e.target === d && d.id !== "welcome") d.close(); // backdrop click
+    if (e.target === d && d.id !== "setup") d.close(); // backdrop click
     if (e.target.closest("[data-close]")) d.close();
   });
 }
@@ -427,44 +534,18 @@ function syncFxBadges() {
   preset.graph.buses.forEach((b, i) => $(`[data-fx="bus-${i}"]`)?.classList.toggle("active", b.eq.enabled || b.limiter.enabled));
 }
 
-// ---------- First-run setup ----------
-async function openWelcome() {
-  let cables = [];
-  try { cables = await invoke("cables"); } catch { /* listed as 0 */ }
-  const ins = devices.inputs.filter((n) => !isVirtualDev(n));
-  const outs = devices.outputs.filter((n) => !isVirtualDev(n));
-  $("#found").textContent = `Found ${devices.inputs.length} input${devices.inputs.length === 1 ? "" : "s"}, ${devices.outputs.length} output${devices.outputs.length === 1 ? "" : "s"} and ${cables.length} virtual cable${cables.length === 1 ? "" : "s"}${cables.length ? ` (${cables.map((c) => c.name).join(", ")})` : ""}.`;
-  $("#w-mic").innerHTML = opts(devices.inputs, preset.inputs[0] ?? ins[0], "None");
-  $("#w-out").innerHTML = opts(devices.outputs, preset.outputs[0] ?? outs[0], "None");
-  $("#w-ncables").textContent = cables.length;
-  $("#w-cables").checked = $("#w-send").checked = cables.length > 0;
-  $("#w-cables").disabled = $("#w-send").disabled = !cables.length;
-  openDialog($("#welcome"));
-}
-
-$("#welcome").addEventListener("close", async () => {
-  store.set("op.welcomed", true);
-  if ($("#welcome").returnValue !== "apply") return;
-  preset.inputs[0] = $("#w-mic").value || null;
-  preset.outputs[0] = $("#w-out").value || null;
-  if ($("#w-cables").checked) {
-    try { [preset] = await invoke("auto_assign_cables", { preset }); } catch (e) { toast(`Virtual cables: ${e}`, { kind: "err" }); }
-  }
-  if ($("#w-send").checked && preset.outputs[HW]) preset.graph.strips[0].routes[HW] = true;
-  renderAll();
-  await pushGraph();
-  toast("Setup done. Press Start (Ctrl+Enter) when you're ready.");
-});
+// First-run setup lives in setup.js (openSetup).
 
 // ---------- Views and theme ----------
 function showView(v) {
-  for (const t of $$('[role="tab"]')) {
+  for (const t of $$('.tabs [role="tab"]')) {
     const on = t.dataset.view === v;
     t.setAttribute("aria-selected", on);
     t.tabIndex = on ? 0 : -1;
     $(`#view-${t.dataset.view}`).hidden = !on;
   }
   store.set("op.view", v);
+  if (v === "network") checkFirewall(); // settings.js
 }
 
 function applyTheme(t) {
@@ -484,7 +565,7 @@ function markSel() {
   for (const el of $$("[data-sel]")) el.classList.toggle("sel", el.dataset.sel === `${sel.kind}-${sel.i}`);
 }
 
-function renderAll() { renderMixer(); renderMatrix(); renderNetwork(); renderPresets(); }
+function renderAll() { renderMixer(); renderMatrix(); renderNetwork(); renderPresets(); renderEasy(); }
 
 // Re-render after a field change, then put focus back where it went (a change event fires
 // before Tab moves focus, so wait for the move).
@@ -527,10 +608,17 @@ document.addEventListener("pointerdown", (e) => {
 
 function setGain(el) {
   const [kind, i] = el.dataset.gain.split("-");
-  const g = toGain(+el.value);
-  (kind === "strip" ? preset.graph.strips : preset.graph.buses)[+i].gain = g;
-  el.setAttribute("aria-valuetext", `${dbText(g)} dB`);
-  $(`#g${kind === "strip" ? "s" : "b"}${i}`).textContent = `${dbText(g)} dB`;
+  setLevel(kind, +i, toGain(+el.value));
+}
+
+// Set a strip or bus gain from any source (fader, easy view, hotkey, phone) and update every copy.
+function setLevel(kind, i, g) {
+  (kind === "strip" ? preset.graph.strips : preset.graph.buses)[i].gain = g;
+  for (const f of $$(`[data-gain="${kind}-${i}"]`)) {
+    if (f !== document.activeElement) f.value = toFader(g);
+    f.setAttribute("aria-valuetext", `${dbText(g)} dB`);
+  }
+  for (const o of $$(`[data-db="${kind}-${i}"]`)) o.textContent = `${dbText(g)} dB`;
   pushGraph();
 }
 
@@ -540,7 +628,9 @@ document.addEventListener("input", (e) => {
   if (t.dataset.path && t.type === "range") {
     const v = t.hasAttribute("data-log") ? 20 * 1000 ** (+t.value / 1000) : +t.value;
     setPath(t.dataset.path, v);
-    $(`#${t.id}-o`).textContent = fmt(v, t.dataset.unit);
+    const o = $(`#${t.id}-o`);
+    if (o) o.textContent = fmt(v, t.dataset.unit);
+    t.setAttribute("aria-valuetext", fmt(v, t.dataset.unit));
     pushGraph();
   }
 });
@@ -548,7 +638,44 @@ document.addEventListener("input", (e) => {
 document.addEventListener("dblclick", (e) => {
   const t = e.target.closest("[data-gain]");
   if (t) { t.value = 0; setGain(t); }
+  const tone = e.target.closest('input[data-path*=".tone."]');
+  if (tone) { tone.value = 0; tone.dispatchEvent(new Event("input", { bubbles: true })); }
+  const pad = e.target.closest(".xy");
+  if (pad) { const [i, k] = pad.dataset.xy.split("."); setPad(+i, k, PADS[k].def.x, PADS[k].def.y); }
 });
+
+// XY pads: drag with mouse or touch, arrow keys in 0.05 steps (Shift: 0.25), Home resets.
+document.addEventListener("pointerdown", (e) => {
+  const pad = e.target.closest(".xy");
+  if (!pad || e.button !== 0) return;
+  pad.setPointerCapture(e.pointerId);
+  pad.focus();
+  padFromPointer(e);
+});
+document.addEventListener("pointermove", (e) => {
+  const pad = e.target.closest?.(".xy");
+  if (pad?.hasPointerCapture(e.pointerId)) padFromPointer(e);
+});
+document.addEventListener("keydown", (e) => {
+  const pad = e.target.closest?.(".xy");
+  if (pad) {
+    const [i, k] = pad.dataset.xy.split(".");
+    const v = preset.graph.strips[+i][k], st = e.shiftKey ? 0.25 : 0.05, up = -PADS[k].down;
+    const d = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, st * up], ArrowDown: [0, -st * up] }[e.key];
+    if (d) { e.preventDefault(); setPad(+i, k, v.x + d[0], v.y + d[1]); }
+    else if (e.key === "Home") { e.preventDefault(); setPad(+i, k, PADS[k].def.x, PADS[k].def.y); }
+    return;
+  }
+  const tab = e.target.closest?.("[data-padtab]");
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (tab && step) {
+    const keys = Object.keys(PADS);
+    padTab = keys[(keys.indexOf(padTab) + step + keys.length) % keys.length];
+    redrawFx(`pt-${padTab}`);
+  }
+});
+// The panel is modal; refresh the console behind it (tone knobs, shaping dot) when it closes.
+$("#fx").addEventListener("close", () => rerender());
 
 function toggleMute(kind, i) {
   const o = (kind === "strip" ? preset.graph.strips : preset.graph.buses)[i];
@@ -582,6 +709,18 @@ document.addEventListener("click", async (e) => {
   } else if (d.fx) {
     const [kind, i] = d.fx.split("-");
     openFx(kind, +i);
+  } else if (d.padtab) {
+    padTab = d.padtab;
+    redrawFx(t.id);
+  } else if (d.padreset) {
+    const k = padTab;
+    setPad(+d.padreset, k, PADS[k].def.x, PADS[k].def.y);
+    redrawFx(t.id);
+  } else if (d.tonereset) {
+    const [kind, i] = d.tonereset.split("-");
+    chOf(kind, +i).tone = { bass: 0, mid: 0, treble: 0 };
+    pushGraph();
+    redrawFx(t.id);
   } else if (t.classList.contains("clip")) {
     t.classList.remove("on");
   } else if (d.del) {
@@ -637,7 +776,7 @@ document.addEventListener("change", (e) => {
 $("#cables").addEventListener("click", async () => {
   try {
     const [p, n] = await invoke("auto_assign_cables", { preset });
-    preset = p;
+    preset = withDefaults(p);
     renderAll();
     await pushGraph();
     await restartIfRunning();
@@ -660,7 +799,7 @@ $("#scan-form").addEventListener("submit", async (e) => {
   btn.disabled = true;
   btn.lastElementChild.textContent = "Listening…";
   try {
-    drawHeard(await invoke("vban_scan", { port }), `No VBAN streams arrived on port ${port}.`);
+    drawHeard(await invoke("vban_scan", { port, bind: preset.bind_ip ?? "" }), `No streams arrived on port ${port}. The sender must send to this PC's IP: ${$("#my-ip").textContent}`);
   } catch (err) {
     const st = await invoke("status").catch(() => null);
     const mine = (st?.heard ?? []).filter((h) => h.port === port);
@@ -668,7 +807,7 @@ $("#scan-form").addEventListener("submit", async (e) => {
     else drawHeard([], `Port ${port} is busy${running ? " (this session may be using it; its streams appear here as they arrive)" : ""}: ${err}`);
   }
   btn.disabled = false;
-  btn.lastElementChild.textContent = "Listen";
+  btn.lastElementChild.textContent = "Find incoming streams";
 });
 
 const copy = async (text, what) => {
@@ -676,7 +815,6 @@ const copy = async (text, what) => {
   catch { toast("Copy failed; select the text and press Ctrl+C.", { kind: "err" }); }
 };
 $("#copy-ip").addEventListener("click", () => copy($("#my-ip").textContent, "Address"));
-$("#copy-fw").addEventListener("click", () => copy($("#fw-cmd").textContent, "Command"));
 $("#copy-json").addEventListener("click", () => copy(JSON.stringify(preset, null, 2), "Preset JSON"));
 
 $("#save-form").addEventListener("submit", (e) => {
@@ -712,18 +850,20 @@ $("#reset").addEventListener("click", async () => {
   await loadPreset({}, "Setup reset to defaults");
   toast("Changed your mind?", { action: "Undo reset", onAction: () => loadPreset(before, "Previous setup restored"), ms: 8000 });
 });
-$("#rerun-setup").addEventListener("click", openWelcome);
+$("#rerun-setup").addEventListener("click", () => openSetup());
 
 // Shortcuts. Single keys are ignored while typing or when a dialog is open.
 document.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (e.ctrlKey && k === "enter") { e.preventDefault(); toggleEngine(); return; }
-  if (e.ctrlKey && k === "s") { e.preventDefault(); showView("presets"); $("#save-name").focus(); return; }
+  const easy = document.body.dataset.mode === "easy";
+  if (e.ctrlKey && k === "s" && !easy) { e.preventDefault(); showView("presets"); $("#save-name").focus(); return; }
   const typing = e.target.closest('input:not([type="range"]):not([type="checkbox"]), select, textarea');
   if (typing || e.ctrlKey || e.altKey || e.metaKey || $("dialog[open]")) return;
-  if ("1234".includes(k) && k) showView(VIEWS[+k - 1]);
-  else if (k === "?") openDialog($("#keys"));
+  if (k === "?") openDialog($("#keys"));
   else if (k === "t") toggleTheme();
+  else if (easy) return;
+  else if ("1234".includes(k) && k) showView(VIEWS[+k - 1]);
   else if (k === "m") toggleMute(sel.kind, sel.i);
   else if (k === "s" && sel.kind === "strip") toggleSolo(sel.i);
   else if (k === "e") openFx(sel.kind, sel.i);
@@ -756,8 +896,9 @@ async function meterLoop() {
       if (v >= 1) $(`#cs${i}`)?.classList.add("on");
       $(`#row${i}`)?.style.setProperty("--lvl", shown[i].toFixed(2));
     });
-    m.buses.forEach((v, i) => drawMeter(8 + i, v, $(`#mb${i}`), $(`#hb${i}`), true));
+    m.buses.forEach((v, i) => drawMeter(8 + i, v, $(`#mb${i}`), $(`#hb${i}`), false));
     lastFrame = performance.now();
+    drawEasyMeters();
   } catch { /* engine not ready */ }
   setTimeout(meterLoop, running ? 50 : 200);
 }
@@ -773,19 +914,22 @@ async function statusLoop() {
 }
 
 // ---------- Start-up ----------
-(async () => {
+// Runs after easy.js and settings.js have loaded (they add to this file's globals).
+document.addEventListener("DOMContentLoaded", async () => {
   applyTheme(store.get("op.theme", null));
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme(store.get("op.theme", null)));
-  try { preset = await invoke("normalize", { preset: store.get("op.session", {}) }); }
-  catch { preset = await invoke("normalize", { preset: {} }); } // a corrupt saved session starts fresh
+  try { preset = withDefaults(await invoke("normalize", { preset: store.get("op.session", {}) })); }
+  catch { preset = withDefaults(await invoke("normalize", { preset: {} })); } // a corrupt saved session starts fresh
   try { devices = await invoke("devices"); }
   catch (e) { toast(`Could not list audio devices: ${e}`, { kind: "err" }); }
   showView(store.get("op.view", "mixer"));
   setState("stopped", "Stopped");
   renderAll();
-  drawHeard([], "Press Listen to look for streams.");
+  drawHeard([], "Press Find incoming streams to see what other computers send here.");
   await pushGraph();
   meterLoop();
   statusLoop();
-  if (!store.get("op.welcomed", false)) openWelcome();
-})();
+  initEasy();
+  initSettings();
+  if (!store.get("op.welcomed", false)) openSetup();
+});

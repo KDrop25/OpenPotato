@@ -28,6 +28,16 @@
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V9M7 13.5l5-5 5 5M5 4h14"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+    <symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5.5l10-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6v12L9.5 12z" fill="currentColor"/><path d="M6.5 6v12"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 6v12l8.5-6z" fill="currentColor"/><path d="M17.5 6v12"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5.5" width="4" height="13" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="5.5" width="4" height="13" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-easy" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 12l4-4"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></symbol>
   </defs>
 </svg>
 
@@ -45,26 +55,45 @@
     <button role="tab" id="tab-presets" data-view="presets" aria-controls="view-presets" aria-selected="false" tabindex="-1" title="Presets (4)"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Presets</span></button>
   </nav>
   <div class="session">
+    <button class="btn" id="mode" title="Switch between the easy view and the full mixer"><svg class="i" aria-hidden="true"><use href="#i-mixer"/></svg><span>Advanced mixer</span></button>
     <span class="state" id="state" role="status" data-state="stopped"><i class="dot" aria-hidden="true"></i><span id="state-text">Stopped</span></span>
     <button class="btn primary" id="go" aria-keyshortcuts="Control+Enter" title="Start or stop audio (Ctrl+Enter)"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg><span>Start</span></button>
     <button class="icon-btn" id="theme" aria-label="Switch theme" title="Switch theme (T)"><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg></button>
     <button class="icon-btn" id="help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg class="i" aria-hidden="true"><use href="#i-keys"/></svg></button>
+    <button class="icon-btn" data-open="hotkeys" aria-label="Settings" title="Settings: keyboard shortcuts and setup"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg></button>
+    <button class="icon-btn" data-open="remote" aria-label="Phone remote" title="Phone remote"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></button>
   </div>
 </header>
 
 <main id="main" tabindex="-1">
+  <section class="view easy" id="view-easy" aria-labelledby="easy-title">
+    <h2 id="easy-title" class="vh">Easy mode</h2>
+    <div class="card e-power">
+      <button class="power" id="e-power" aria-pressed="false" aria-describedby="e-power-sub"><span class="knob" aria-hidden="true"></span><span><strong id="e-power-text">Audio is off</strong><small id="e-power-sub">Turn on to start</small></span></button>
+      <div class="row wrap">
+        <button class="btn" data-open="remote"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>Phone remote</span></button>
+        <button class="btn" data-open="hotkeys"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Settings</span></button>
+      </div>
+    </div>
+    <div class="e-grid">
+      <section class="card e-card" aria-labelledby="e-mic-t"><h3 id="e-mic-t"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg>Microphone</h3><div class="stack" id="e-mic"></div></section>
+      <section class="card e-card" aria-labelledby="e-out-t"><h3 id="e-out-t"><svg class="i" aria-hidden="true"><use href="#i-speaker"/></svg>Listen on</h3><div class="stack" id="e-out"></div></section>
+      <section class="card e-card" aria-labelledby="e-media-t"><h3 id="e-media-t"><svg class="i" aria-hidden="true"><use href="#i-music"/></svg>Now playing</h3><div class="stack" id="e-media"></div></section>
+      <section class="card e-card" aria-labelledby="e-apps-t"><h3 id="e-apps-t"><svg class="i" aria-hidden="true"><use href="#i-apps"/></svg>Apps</h3><div id="e-apps"></div></section>
+    </div>
+  </section>
   <section class="view" id="view-mixer" role="tabpanel" aria-labelledby="tab-mixer">
     <div class="sec-head">
       <h2>Inputs</h2>
       <p class="hint">Pick a device for each input, then light up the outputs it should play on.</p>
       <button class="btn" id="cables" title="Put unused virtual cables on In 6–8 and B1–B3"><svg class="i" aria-hidden="true"><use href="#i-wand"/></svg><span>Auto-assign virtual cables</span></button>
     </div>
-    <div class="strips" id="strips"></div>
+    <div class="console" id="strips"></div>
     <div class="sec-head">
       <h2>Outputs</h2>
       <p class="hint">A1–A5 are speakers and headphones; B1–B3 are virtual outputs other apps can record from.</p>
     </div>
-    <div class="lanes" id="buses"></div>
+    <div class="console" id="buses"></div>
   </section>
 
   <section class="view" id="view-routing" role="tabpanel" aria-labelledby="tab-routing" hidden>
@@ -81,9 +110,13 @@
       <h2>Network audio</h2>
       <p class="hint">Send and receive audio between computers on your network with VBAN.</p>
     </div>
+    <div class="fw-slot"></div>
     <div class="here">
       <div><span class="label">This PC</span> <strong class="mono" id="my-ip">—</strong> <span class="muted">· default port 6980</span></div>
       <button class="btn ghost sm" id="copy-ip"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy address</span></button>
+      <span class="spacer"></span>
+      <label class="label" for="net-bind">Network adapter</label>
+      <select id="net-bind" class="input net-bind" title="Which network card sends and receives audio"></select>
     </div>
     <div class="net-cols">
       <div>
@@ -94,26 +127,24 @@
       </div>
       <aside class="side">
         <div class="card">
-          <h3>Find streams</h3>
-          <p class="muted">Listen on a port for a moment and list the VBAN streams arriving there.</p>
+          <h3>Find incoming streams</h3>
+          <p class="muted">Lists the VBAN streams other computers are sending to this PC.</p>
           <form class="row" id="scan-form">
             <label class="vh" for="scan-port">Port to listen on</label>
             <input id="scan-port" class="input mono" type="number" min="1" max="65535" value="6980" required>
-            <button class="btn" id="scan"><svg class="i" aria-hidden="true"><use href="#i-radar"/></svg><span>Listen</span></button>
+            <button class="btn" id="scan"><svg class="i" aria-hidden="true"><use href="#i-radar"/></svg><span>Find incoming streams</span></button>
           </form>
           <div id="heard" class="heard" aria-live="polite"></div>
         </div>
-        <details class="card fw">
-          <summary><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg> Not receiving anything?</summary>
-          <ol>
-            <li>Both computers must be on the same network, and the sender must send to <span class="mono">this PC's address</span> and port.</li>
-            <li>Windows Firewall blocks incoming UDP until you allow it. Accept the prompt on first start, or run this in an admin PowerShell:</li>
-          </ol>
-          <pre class="mono" id="fw-cmd">New-NetFirewallRule -DisplayName "OpenPotato VBAN" -Direction Inbound -Protocol UDP -LocalPort 6980 -Action Allow -Profile Private</pre>
-          <button class="btn ghost sm" id="copy-fw"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy command</span></button>
-          <p class="muted">The stream's sample rate must match this session's rate.</p>
-        </details>
+        <div class="card">
+          <h3>OpenPotato PCs on this network</h3>
+          <p class="muted">Find other computers running OpenPotato and connect with one click.</p>
+          <div class="row"><button class="btn" id="peer-scan"><svg class="i" aria-hidden="true"><use href="#i-radar"/></svg><span>Search</span></button></div>
+          <div id="peers" class="heard" aria-live="polite"></div>
+          <label class="switch peer-sw"><span>Let other PCs find this one</span><input type="checkbox" role="switch" id="discoverable"></label>
+        </div>
       </aside>
+    </div>
     </div>
   </section>
 
@@ -149,20 +180,19 @@
   <div class="dlg-body" id="fx-body"></div>
 </dialog>
 
-<dialog class="modal" id="welcome" aria-labelledby="welcome-title">
-  <form method="dialog" id="welcome-form">
-    <div class="dlg-head"><h2 id="welcome-title">Welcome to OpenPotato</h2></div>
-    <div class="dlg-body">
-      <p>Let's set up the basics. Nothing plays until you press <strong>Start</strong>.</p>
-      <p class="found" id="found">Looking for audio devices…</p>
-      <div class="field"><label for="w-mic">Microphone → In 1</label><select id="w-mic" class="input"></select></div>
-      <div class="field"><label for="w-out">Speakers or headphones → A1</label><select id="w-out" class="input"></select></div>
-      <label class="check"><input type="checkbox" id="w-cables"> <span>Use virtual cables for In 6–8 and B1–B3 (<span id="w-ncables">0</span> found)</span></label>
-      <label class="check"><input type="checkbox" id="w-send"> <span>Send the microphone to B1, so a call or recording app can use it</span></label>
+<dialog class="setup" id="setup" aria-labelledby="su-h">
+  <form method="dialog" class="setup-in" id="setup-form">
+    <div class="setup-top">
+      <div class="brand"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mixer"/></svg><span>OpenPotato setup</span></div>
+      <p class="muted" id="su-count"></p>
+      <ol class="dots" id="su-dots" aria-hidden="true"></ol>
     </div>
-    <div class="dlg-foot">
-      <button class="btn ghost" value="skip">Skip</button>
-      <button class="btn primary" value="apply" id="w-apply">Set up mixer</button>
+    <div class="setup-body" id="setup-body"></div>
+    <div class="setup-foot">
+      <button class="btn ghost" value="skip" formnovalidate>Skip setup</button>
+      <span class="spacer"></span>
+      <button class="btn" type="button" id="su-back">Back</button>
+      <button class="btn primary" type="button" id="su-next">Next</button>
     </div>
   </form>
 </dialog>
@@ -198,7 +228,38 @@
   </form>
 </dialog>
 
+<dialog class="modal wide" id="hotkeys" aria-labelledby="hk-title">
+  <div class="dlg-head">
+    <h2 id="hk-title">Settings</h2>
+    <button class="icon-btn" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="dlg-body" id="hk-body"></div>
+</dialog>
+
+<dialog class="modal" id="remote" aria-labelledby="rm-title">
+  <div class="dlg-head">
+    <h2 id="rm-title">Phone remote</h2>
+    <button class="icon-btn" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="dlg-body">
+    <label class="switch"><span>Phone remote</span><input type="checkbox" role="switch" id="rm-on"></label>
+    <p class="muted">Change volumes, mute, and control music from your phone's browser. No app to install.</p>
+    <div class="field"><label for="rm-port">Port</label><input id="rm-port" class="input mono" type="number" min="1024" max="65535" aria-describedby="rm-port-err"><span class="err" id="rm-port-err"></span></div>
+    <div class="stack" id="rm-live" hidden>
+      <p>Scan this with your phone's camera:</p>
+      <div class="qr" id="rm-qr"></div>
+      <div class="here"><span class="mono" id="rm-url"></span><button class="btn ghost sm" id="rm-copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy link</span></button></div>
+      <p class="muted" id="rm-clients" role="status"></p>
+    </div>
+    <p class="found">Phone and PC must be on the same Wi-Fi.</p>
+    <div class="fw-slot"></div>
+  </div>
+</dialog>
+
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
+<script src="easy.js"></script>
+<script src="settings.js"></script>
+<script src="setup.js"></script>
 </body>
 </html>

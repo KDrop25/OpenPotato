@@ -49,12 +49,16 @@ pub struct Peer {
     pub version: String,
 }
 
+pub fn host_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "OpenPotato PC".into())
+}
+
 fn me() -> Peer {
     Peer {
         app: "OpenPotato".into(),
-        name: std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .unwrap_or_else(|_| "OpenPotato PC".into()),
+        name: host_name(),
         ip: String::new(),
         vban_port: potato_vban::PORT,
         version: env!("CARGO_PKG_VERSION").into(),

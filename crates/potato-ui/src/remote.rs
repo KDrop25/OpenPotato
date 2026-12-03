@@ -93,13 +93,20 @@ fn qr(url: &str) -> Result<String, String> {
         .build())
 }
 
+/// `bind`: adapter address to serve on (0.0.0.0 = all; the QR code then shows the default one).
 pub fn start(
+    bind: IpAddr,
     port: u16,
     published: Arc<Mutex<Value>>,
     events: Arc<Events>,
 ) -> Result<Remote, String> {
-    let ip = local_ip().ok_or("no network connection: the phone remote needs Wi-Fi or Ethernet")?;
-    let server = Server::http(("0.0.0.0", port))
+    let ip = match bind.is_unspecified() {
+        true => {
+            local_ip().ok_or("no network connection: the phone remote needs Wi-Fi or Ethernet")?
+        }
+        false => bind.to_string(),
+    };
+    let server = Server::http((bind, port))
         .map_err(|e| format!("cannot listen on port {port} (another app may use it): {e}"))?;
     let tok = token()?;
     let url = format!("http://{ip}:{port}/?t={tok}");
@@ -282,7 +289,14 @@ mod tests {
         let published = Arc::new(Mutex::new(json!({ "running": true })));
         let events = Arc::new(Events::default());
         let port = 18686;
-        let r = start(port, published, events.clone()).unwrap();
+        // Loopback only: listening on every adapter would raise a Windows firewall prompt.
+        let r = start(
+            IpAddr::from([127, 0, 0, 1]),
+            port,
+            published,
+            events.clone(),
+        )
+        .unwrap();
         let tok = r.url.split("t=").nth(1).unwrap().to_string();
         assert_eq!(tok.len(), 32);
         assert!(r.qr_svg.starts_with("<?xml") || r.qr_svg.contains("<svg"));

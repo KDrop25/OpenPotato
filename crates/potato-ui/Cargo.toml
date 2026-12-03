@@ -22,6 +22,8 @@ serde_json = "1"
 tiny_http = "0.12"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 getrandom = "0.3"
+if-addrs = "0.13"
+potato-vban.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

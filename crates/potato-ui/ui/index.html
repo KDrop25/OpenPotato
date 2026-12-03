@@ -17,6 +17,8 @@ button.primary{background:var(--accent);color:#06201d;border-color:var(--accent)
 select,input[type=range]{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px}
 .row{display:grid;grid-template-columns:70px 220px 170px 34px 34px 140px 1fr;gap:8px;align-items:center;padding:6px 8px;background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:6px}
 .row.bus{grid-template-columns:70px 220px 170px 34px 140px}
+.row.vb{grid-template-columns:80px 110px 170px 1fr 34px}
+input[type=number],input.txt{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px}
 .routes{display:flex;gap:6px;flex-wrap:wrap}
 .routes label{font-size:12px;color:var(--muted);display:flex;gap:3px;align-items:center}
 .meter{height:10px;background:var(--line);border-radius:5px;overflow:hidden}
@@ -40,6 +42,10 @@ textarea{width:100%;min-height:120px;background:var(--panel);color:var(--ink);bo
 <h2>Outputs (buses)</h2>
 <div id="buses"></div>
 
+<h2>VBAN streams</h2>
+<div id="vban"></div>
+<div class="bar"><button id="addIn">+ Incoming stream</button><button id="addOut">+ Outgoing stream</button></div>
+
 <h2>Preset</h2>
 <div class="bar"><button id="export">Export</button><button id="import">Import</button></div>
 <textarea id="json" spellcheck="false" placeholder="Export puts the preset here; paste a preset and press Import."></textarea>
@@ -58,6 +64,8 @@ let preset = {
   },
   inputs: Array(8).fill(null),
   outputs: Array(8).fill(null),
+  vban_in: [],
+  vban_out: [],
 };
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -89,6 +97,28 @@ function renderBuses() {
         <input type="range" min="0" max="2" step="0.01" value="${b.gain}" data-bg="${i}">
         <button data-bm="${i}" class="${b.mute ? "on" : ""}">M</button>
         <div class="meter"><i id="mb${i}"></i></div>
+      </div>`).join("");
+}
+
+function renderVban() {
+  const stripOpts = (sel) => Array.from({ length: 8 }, (_, i) => `<option value="${i}" ${i === sel ? "selected" : ""}>In ${i + 1}</option>`).join("");
+  const busOpts = (sel) => BUS_LABELS.map((l, i) => `<option value="${i}" ${i === sel ? "selected" : ""}>${l}</option>`).join("");
+  $("#vban").innerHTML =
+    preset.vban_in.map((v, k) => `
+      <div class="row vb">
+        <b>VBAN in</b>
+        <select data-vi="${k}-strip">${stripOpts(v.strip)}</select>
+        <input class="txt" data-vi="${k}-port" type="number" min="1" max="65535" value="${v.port}" title="local UDP port">
+        <input class="txt" data-vi="${k}-name" maxlength="16" placeholder="stream name (empty = any)" value="${esc(v.name)}">
+        <button data-vdel="in-${k}" title="remove">✕</button>
+      </div>`).join("") +
+    preset.vban_out.map((v, k) => `
+      <div class="row vb">
+        <b>VBAN out</b>
+        <select data-vo="${k}-bus">${busOpts(v.bus)}</select>
+        <input class="txt" data-vo="${k}-to" placeholder="ip:port" value="${esc(v.to)}">
+        <input class="txt" data-vo="${k}-name" maxlength="16" placeholder="stream name" value="${esc(v.name)}">
+        <button data-vdel="out-${k}" title="remove">✕</button>
       </div>`).join("");
 }
 
@@ -136,6 +166,14 @@ document.addEventListener("change", (ev) => {
   const t = ev.target;
   if (t.dataset.in !== undefined) { preset.inputs[+t.dataset.in] = t.value || null; restartIfRunning(); }
   if (t.dataset.out !== undefined) { preset.outputs[+t.dataset.out] = t.value || null; restartIfRunning(); }
+  if (t.dataset.vi !== undefined) {
+    const [k, f] = t.dataset.vi.split("-");
+    preset.vban_in[+k][f] = f === "name" ? t.value : +t.value; restartIfRunning();
+  }
+  if (t.dataset.vo !== undefined) {
+    const [k, f] = t.dataset.vo.split("-");
+    preset.vban_out[+k][f] = f === "bus" ? +t.value : t.value; restartIfRunning();
+  }
   if (t.dataset.rt !== undefined) {
     const [i, b] = t.dataset.rt.split("-").map(Number);
     preset.graph.strips[i].routes[b] = t.checked; pushGraph();
@@ -146,20 +184,29 @@ document.addEventListener("click", (ev) => {
   const t = ev.target;
   if (t.dataset.sm !== undefined) { const s = preset.graph.strips[+t.dataset.sm]; s.mute = !s.mute; renderStrips(); pushGraph(); }
   if (t.dataset.ss !== undefined) { const s = preset.graph.strips[+t.dataset.ss]; s.solo = !s.solo; renderStrips(); pushGraph(); }
+  if (t.dataset.vdel !== undefined) {
+    const [kind, k] = t.dataset.vdel.split("-");
+    (kind === "in" ? preset.vban_in : preset.vban_out).splice(+k, 1); renderVban(); restartIfRunning();
+  }
   if (t.dataset.bm !== undefined) { const b = preset.graph.buses[+t.dataset.bm]; b.mute = !b.mute; renderBuses(); pushGraph(); }
 });
+
+$("#addIn").addEventListener("click", () => { preset.vban_in.push({ strip: 5, port: 6980, name: "" }); renderVban(); restartIfRunning(); });
+$("#addOut").addEventListener("click", () => { preset.vban_out.push({ bus: 5, to: "127.0.0.1:6980", name: "OpenPotato" }); renderVban(); restartIfRunning(); });
 
 $("#export").addEventListener("click", () => ($("#json").value = JSON.stringify(preset, null, 2)));
 $("#import").addEventListener("click", () => {
   try {
     preset = JSON.parse($("#json").value);
+    preset.vban_in ??= [];
+    preset.vban_out ??= [];
     renderAll();
     pushGraph();
     setStatus("preset imported");
   } catch (e) { setStatus("bad preset: " + e); }
 });
 
-function renderAll() { renderStrips(); renderBuses(); }
+function renderAll() { renderStrips(); renderBuses(); renderVban(); }
 
 async function pollMeters() {
   try {

@@ -25,6 +25,14 @@ is derived from VB-Audio binaries, drivers, or copied code.
 - Device callbacks only move samples between the device and a `ringbuf` (4096 frames).
 - One `potato-mixer` thread pulls one `BLOCK` (256 frames) per active input, mixes with a copy of the graph, and pushes one block per active output.
 - Mixing is gated: inputs are read only when a full block is queued, and outputs are filled only while they hold fewer than 1024 frames (about 21 ms). This bounds latency.
+- An input still short of a full block 20 ms after the others is marked stale and played as silence (not drained) until it holds a full block again. One dead device or network stream cannot freeze the mix.
+
+## VBAN (spec revision 13, checked against the PDF)
+
+- `potato-vban`: PCM float32 only. Enforces the spec's 1436-byte data limit (`max_frames(ch)`), 16-byte stream names, PCM codec bits 4-7 = 0.
+- `preset.vban_in`: a stream (by name, or any if empty) on a local UDP port feeds one strip. One socket and receiver thread per port; channel 0 of the stream is used. Packets at another sample rate are dropped with one warning.
+- `preset.vban_out`: a bus is sent as a mono stream, one 256-frame packet per mixed block, from the mixer thread.
+- Session rate is the devices' rate, or 48 kHz for a VBAN-only session.
 
 ## Known ceilings (deliberate)
 

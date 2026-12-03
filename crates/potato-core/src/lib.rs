@@ -47,6 +47,29 @@ pub struct Preset {
     pub graph: Graph,
     pub inputs: [Option<String>; STRIPS],
     pub outputs: [Option<String>; BUSES],
+    /// Incoming VBAN streams, each feeding one strip (instead of a device).
+    #[serde(default)]
+    pub vban_in: Vec<VbanIn>,
+    /// Outgoing VBAN streams, each carrying one bus (in addition to any device).
+    #[serde(default)]
+    pub vban_out: Vec<VbanOut>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct VbanIn {
+    pub strip: usize,
+    /// Local UDP port to listen on (VBAN default 6980).
+    pub port: u16,
+    /// Stream name to accept; empty accepts any stream on the port.
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct VbanOut {
+    pub bus: usize,
+    /// Destination "ip:port".
+    pub to: String,
+    pub name: String,
 }
 
 impl Graph {

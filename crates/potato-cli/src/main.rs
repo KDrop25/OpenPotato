@@ -42,7 +42,7 @@ fn round<const N: usize>(v: &[f32; N]) -> Vec<String> {
 
 /// Send 3 s of a 1 kHz tone as VBAN float32 @ 48 kHz, mono, 256 frames per packet.
 fn vban_tone(to: &str, name: &str) -> Res<()> {
-    use potato_vban::{send, Packet, MAX_FRAMES};
+    use potato_vban::{max_frames, send, Packet};
     let sock = UdpSocket::bind("0.0.0.0:0")?;
     let to = to.parse()?;
     let rate = 48_000u32;
@@ -51,7 +51,7 @@ fn vban_tone(to: &str, name: &str) -> Res<()> {
     let mut phase = 0usize;
     let mut sent = 0;
     while sent < total {
-        let frames = MAX_FRAMES.min(total - sent);
+        let frames = max_frames(1).min(total - sent);
         let samples: Vec<f32> = (0..frames)
             .map(|k| {
                 let t = (phase + k) as f32 / rate as f32;

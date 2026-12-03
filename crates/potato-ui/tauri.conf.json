@@ -37,8 +37,14 @@
     "longDescription": "Clean-room virtual audio mixer: strips, buses, routing matrix, DSP and VBAN.",
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp",
+        "startMenuFolder": "OpenPotato",
+        "compression": "lzma"
       }
-    }
+    },
+    "publisher": "OpenPotato contributors"
   }
 }

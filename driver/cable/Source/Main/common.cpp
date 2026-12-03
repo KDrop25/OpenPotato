@@ -48,6 +48,7 @@ class CAdapterCommon :
         PPORTCLSETWHELPER       m_pPortClsEtwHelper;
 
         static LONG             m_AdapterInstances;     // # of adapter objects.
+        PLOOPBACK               m_pLoop;                // OpenPotato: this cable's ring
 
         DWORD                   m_dwIdleRequests;
 
@@ -57,6 +58,7 @@ class CAdapterCommon :
         DECLARE_STD_UNKNOWN();
         DEFINE_STD_CONSTRUCTOR(CAdapterCommon);
         ~CAdapterCommon();
+        STDMETHODIMP_(PLOOPBACK) GetLoopback() { return m_pLoop; }
 
         //=====================================================================
         // Default IAdapterPowerManagement
@@ -379,12 +381,9 @@ Return Value:
     // This sample supports only one instance of this object.
     // (b/c of CSaveData's static members and Bluetooth HFP logic). 
     //
-    if (InterlockedCompareExchange(&CAdapterCommon::m_AdapterInstances, 1, 0) != 0)
-    {
-        ntStatus = STATUS_DEVICE_BUSY;
-        DPF(D_ERROR, ("NewAdapterCommon failed, only one instance is allowed"));
-        goto Done;
-    }
+    // OpenPotato: one adapter per cable device, any number of them (the sample allowed one
+    // because of CSaveData's static state, which OpenPotato does not use).
+    InterlockedIncrement(&CAdapterCommon::m_AdapterInstances);
     
     //
     // Allocate an adapter object.
@@ -437,7 +436,11 @@ Return Value:
         m_pHW = NULL;
     }
     
-    CSaveData::DestroyWorkItems();
+    if (m_pLoop)
+    {
+        ExFreePoolWithTag(m_pLoop, 'pOpO');
+        m_pLoop = NULL;
+    }
     SAFE_RELEASE(m_pPortClsEtwHelper);
     SAFE_RELEASE(m_pServiceGroupWave);
  
@@ -448,7 +451,6 @@ Return Value:
     }
 
     InterlockedDecrement(&CAdapterCommon::m_AdapterInstances);
-    ASSERT(CAdapterCommon::m_AdapterInstances == 0);
 } // ~CAdapterCommon  
 
 //=============================================================================
@@ -609,11 +611,12 @@ Return Value:
     
     m_pHW->MixerReset();
 
-    //
-    // Initialize SaveData class.
-    //
-    CSaveData::SetDeviceObject(DeviceObject);   //device object is needed by CSaveData
-    ntStatus = CSaveData::InitializeWorkItems(DeviceObject);
+    // OpenPotato: this cable's loopback ring (zeroed: an all-zero KSPIN_LOCK is initialised).
+    m_pLoop = (PLOOPBACK)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(LOOPBACK), 'pOpO');
+    if (!m_pLoop)
+    {
+        ntStatus = STATUS_INSUFFICIENT_RESOURCES;
+    }
     IF_FAILED_JUMP(ntStatus, Done);
 Done:
 

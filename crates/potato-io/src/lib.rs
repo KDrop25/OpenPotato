@@ -382,7 +382,7 @@ impl Engine {
         let mut net = Vec::new();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let mut by_port: HashMap<u16, Vec<RxStream>> = HashMap::new();
-        for (k, v) in preset.vban_in.iter().enumerate() {
+        for (k, v) in preset.vban_in.iter().enumerate().filter(|(_, v)| v.enabled) {
             if v.strip >= STRIPS {
                 return Err(format!("VBAN in: strip {} out of range", v.strip + 1).into());
             }
@@ -424,9 +424,17 @@ impl Engine {
 
         // VBAN out: sockets owned by the mixer thread, sent after each mixed block.
         let mut vban = Vec::new();
-        for (k, v) in preset.vban_out.iter().enumerate() {
+        for (k, v) in preset
+            .vban_out
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.enabled)
+        {
             if v.bus >= BUSES {
                 return Err(format!("VBAN out: bus {} out of range", v.bus + 1).into());
+            }
+            if v.strip.is_some_and(|s| s >= STRIPS) {
+                return Err("VBAN out: input out of range".into());
             }
             if v.name.len() > 16 {
                 return Err(format!("VBAN out: stream name {:?} is over 16 bytes", v.name).into());
@@ -452,6 +460,7 @@ impl Engine {
             net.push(stat.clone());
             vban.push(TxStream {
                 bus: v.bus,
+                strip: v.strip,
                 sock,
                 to,
                 name: v.name.clone(),
@@ -627,7 +636,22 @@ fn mix_loop(
             }
         }
         for v in vban.iter_mut() {
-            v.send(&out_bufs[v.bus * OUT_CH..(v.bus + 1) * OUT_CH]);
+            match v.strip {
+                None => v.send(&out_bufs[v.bus * OUT_CH..(v.bus + 1) * OUT_CH]),
+                Some(i) => {
+                    // An input on its own: its processed channels with its gain and mute,
+                    // as a bus frame (front = the input, back silent).
+                    let s = &graph.strips[i];
+                    let g = if s.mute { 0.0 } else { s.gain };
+                    let mut q = [[0.0f32; BLOCK]; OUT_CH];
+                    for c in 0..IN_CH {
+                        for (o, x) in q[c].iter_mut().zip(&in_bufs[i * IN_CH + c]) {
+                            *o = x * g;
+                        }
+                    }
+                    v.send(&q);
+                }
+            }
         }
     }
 }
@@ -906,6 +930,65 @@ mod tests {
         assert!(got.samples.iter().all(|&s| (s - 0.25).abs() < 1e-6));
     }
 
+    /// An input can be sent on its own (after its gain), and a disabled stream sends nothing.
+    #[test]
+    fn engine_sends_an_input_and_skips_disabled_streams() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let in_port = free_port();
+        let mut preset = Preset::default();
+        preset.graph.strips[0].gain = 0.5; // no routes: only the per-input send carries it
+        preset.vban_in.push(VbanIn {
+            strip: 0,
+            port: in_port,
+            name: "in".into(),
+            jitter_ms: 0,
+            ..Default::default()
+        });
+        let to = rx.local_addr().unwrap().to_string();
+        preset.vban_out.push(VbanOut {
+            strip: Some(0),
+            to: to.clone(),
+            name: "strip".into(),
+            ..Default::default()
+        });
+        preset.vban_out.push(VbanOut {
+            to,
+            name: "off".into(),
+            enabled: false,
+            ..Default::default()
+        });
+        preset.bind_ip = "127.0.0.1".into(); // loopback: no firewall prompt
+        let engine = Engine::start(Arc::new(Shared::new(preset.graph)), &preset).unwrap();
+
+        let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut buf = [0u8; 2048];
+        let mut names = Vec::new();
+        let mut loud = None;
+        for counter in 0..60 {
+            let pkt = potato_vban::Packet {
+                sample_rate: DEFAULT_RATE,
+                channels: 1,
+                format: potato_core::Format::Float32,
+                name: "in".into(),
+                counter,
+                samples: vec![0.25; BLOCK],
+            };
+            potato_vban::send(&tx, SocketAddr::from(([127, 0, 0, 1], in_port)), &pkt).unwrap();
+            while let Ok(n) = rx.recv(&mut buf) {
+                let p = potato_vban::decode(&buf[..n]).unwrap();
+                if p.samples.iter().any(|&s| s != 0.0) {
+                    loud = Some(p.samples[0]);
+                }
+                names.push(p.name);
+            }
+        }
+        drop(engine);
+        assert!(names.iter().all(|n| n == "strip"), "{names:?}");
+        assert!((loud.expect("the input was never sent") - 0.125).abs() < 1e-6);
+    }
+
     fn free_port() -> u16 {
         UdpSocket::bind("127.0.0.1:0")
             .unwrap()
@@ -941,6 +1024,7 @@ mod tests {
                 name: "s".into(),
                 format,
                 channels,
+                ..Default::default()
             });
             p.bind_ip = "127.0.0.1".into(); // loopback: no firewall prompt
             Engine::start(Arc::new(Shared::new(p.graph)), &p).unwrap()

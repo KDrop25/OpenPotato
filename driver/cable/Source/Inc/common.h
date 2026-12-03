@@ -245,8 +245,32 @@ DEFINE_GUID(IID_IAdapterCommon,
 ///////////////////////////////////////////////////////////////////////////////
 // IAdapterCommon
 //
+//=============================================================================
+// OpenPotato loopback ring, one per cable device (adapter): whatever apps play into the
+// device's speaker endpoint comes out of its microphone endpoint. 48 kHz 16-bit stereo bytes.
+// Lives in nonpaged pool; the lock is taken at <= DISPATCH_LEVEL.
+#define LOOP_BYTES  (48000 * 4)          // 1 s ring
+#define LOOP_PRIME  (48000 * 4 / 50)     // 20 ms
+#define LOOP_MAX    (48000 * 4 * 3 / 50) // 60 ms
+typedef struct _LOOPBACK
+{
+    BYTE       Buf[LOOP_BYTES];
+    ULONG      Read;
+    ULONG      Fill;
+    BOOLEAN    Primed;
+    KSPIN_LOCK Lock;
+} LOOPBACK, *PLOOPBACK;
+
+VOID LoopPut(_In_opt_ PLOOPBACK l, _In_reads_bytes_(n) const BYTE* src, ULONG n);
+VOID LoopTake(_In_opt_ PLOOPBACK l, _Out_writes_bytes_(n) BYTE* dst, ULONG n);
+
 DECLARE_INTERFACE_(IAdapterCommon, IUnknown)
 {
+    STDMETHOD_(PLOOPBACK,       GetLoopback)
+    (
+        THIS
+    ) PURE;
+
     STDMETHOD_(NTSTATUS,        Init) 
     ( 
         THIS_

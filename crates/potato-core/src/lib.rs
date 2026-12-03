@@ -99,6 +99,20 @@ pub struct Preset {
     pub vban_out: Vec<VbanOut>,
     /// Network adapter address all network audio uses ("" = every adapter).
     pub bind_ip: String,
+    /// Easy mode's view of each strip and bus (what it is, its name). The engine ignores it.
+    pub strip_meta: [Meta; STRIPS],
+    pub bus_meta: [Meta; BUSES],
+}
+
+/// Easy mode metadata for a strip or bus: kind "device" | "app" | "desktop" | "network" |
+/// "apps" ("" = unused), a display name, and for app inputs the app and its cable.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Meta {
+    pub kind: String,
+    pub name: String,
+    pub app_exe: String,
+    pub cable_instance: String,
 }
 
 pub use potato_vban::Format;
@@ -115,6 +129,8 @@ pub struct VbanIn {
     pub from: String,
     /// Audio held back before playing (and after a dropout) to absorb network jitter.
     pub jitter_ms: u32,
+    /// Off = kept in the preset but not received.
+    pub enabled: bool,
 }
 
 impl Default for VbanIn {
@@ -125,6 +141,7 @@ impl Default for VbanIn {
             name: String::new(),
             from: String::new(),
             jitter_ms: 20,
+            enabled: true,
         }
     }
 }
@@ -139,6 +156,10 @@ pub struct VbanOut {
     pub format: Format,
     /// 1 = mono fold-down; 2+ = stereo, repeated L, R, L, R... over the channels.
     pub channels: usize,
+    /// Send this input strip (after its effects, gain and mute) instead of `bus`.
+    pub strip: Option<usize>,
+    /// Off = kept in the preset but not sent.
+    pub enabled: bool,
 }
 
 impl Default for VbanOut {
@@ -149,6 +170,8 @@ impl Default for VbanOut {
             name: "Stream1".into(),
             format: Format::Float32,
             channels: 1,
+            strip: None,
+            enabled: true,
         }
     }
 }

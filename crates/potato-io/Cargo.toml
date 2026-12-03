@@ -1,0 +1,11 @@
+[package]
+name = "potato-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+potato-core.workspace = true
+cpal = "0.18"
+ringbuf = "0.6"
+serde.workspace = true

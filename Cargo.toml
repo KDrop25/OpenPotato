@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/potato-core", "crates/potato-io", "crates/potato-vban", "crates/potato-cli", "crates/potato-ui"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT OR Apache-2.0"   # placeholder: pick before first public release
+version = "0.1.0"
+
+[workspace.dependencies]
+potato-core = { path = "crates/potato-core" }
+potato-io = { path = "crates/potato-io" }
+potato-vban = { path = "crates/potato-vban" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

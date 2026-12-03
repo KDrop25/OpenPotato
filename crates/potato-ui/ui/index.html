@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPotato</title>
+<style>
+:root{--bg:#15171b;--panel:#1d2026;--ink:#e6e8ee;--muted:#8a909c;--accent:#4fb3a9;--warn:#e0785a;--line:#2a2f38}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#f4f5f7;--panel:#fff;--ink:#1b1e24;--muted:#646b78;--accent:#23837b;--warn:#b5532f;--line:#dde1e8}}
+:root[data-theme="dark"]{--bg:#15171b;--panel:#1d2026;--ink:#e6e8ee;--muted:#8a909c;--accent:#4fb3a9;--warn:#e0785a;--line:#2a2f38}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:13px/1.4 system-ui,"Segoe UI",sans-serif}
+h2{font-size:14px;margin:18px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
+button.on{background:var(--accent);color:#06201d;border-color:var(--accent)}
+button.primary{background:var(--accent);color:#06201d;border-color:var(--accent);font-weight:600}
+select,input[type=range]{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px}
+.row{display:grid;grid-template-columns:70px 220px 170px 34px 34px 140px 1fr;gap:8px;align-items:center;padding:6px 8px;background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:6px}
+.row.bus{grid-template-columns:70px 220px 170px 34px 140px}
+.routes{display:flex;gap:6px;flex-wrap:wrap}
+.routes label{font-size:12px;color:var(--muted);display:flex;gap:3px;align-items:center}
+.meter{height:10px;background:var(--line);border-radius:5px;overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--accent);transition:width .08s linear}
+.meter i.hot{background:var(--warn)}
+#status{color:var(--muted);margin-left:auto}
+textarea{width:100%;min-height:120px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;font:12px ui-monospace,Consolas,monospace;box-sizing:border-box}
+@media (max-width:900px){.row,.row.bus{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="bar">
+  <strong style="font-size:16px">OpenPotato</strong>
+  <button id="go" class="primary">Start</button>
+  <span id="status">ready</span>
+</div>
+
+<h2>Inputs (strips)</h2>
+<div id="strips"></div>
+
+<h2>Outputs (buses)</h2>
+<div id="buses"></div>
+
+<h2>Preset</h2>
+<div class="bar"><button id="export">Export</button><button id="import">Import</button></div>
+<textarea id="json" spellcheck="false" placeholder="Export puts the preset here; paste a preset and press Import."></textarea>
+
+<script>
+const { invoke } = window.__TAURI__.core;
+const BUS_LABELS = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3"];
+const $ = (s) => document.querySelector(s);
+const setStatus = (t) => ($("#status").textContent = t);
+let running = false;
+let devices = { inputs: [], outputs: [] };
+let preset = {
+  graph: {
+    strips: Array.from({ length: 8 }, () => ({ gain: 1, mute: false, solo: false, routes: Array(8).fill(false) })),
+    buses: Array.from({ length: 8 }, () => ({ gain: 1, mute: false })),
+  },
+  inputs: Array(8).fill(null),
+  outputs: Array(8).fill(null),
+};
+
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+const opts = (list, selected) =>
+  `<option value="">— none —</option>` +
+  list.map((n) => `<option value="${esc(n)}" ${n === selected ? "selected" : ""}>${esc(n)}</option>`).join("");
+
+function renderStrips() {
+  $("#strips").innerHTML = preset.graph.strips
+    .map((s, i) => `
+      <div class="row">
+        <b>In ${i + 1}</b>
+        <select data-in="${i}">${opts(devices.inputs, preset.inputs[i])}</select>
+        <input type="range" min="0" max="2" step="0.01" value="${s.gain}" data-sg="${i}">
+        <button data-sm="${i}" class="${s.mute ? "on" : ""}">M</button>
+        <button data-ss="${i}" class="${s.solo ? "on" : ""}">S</button>
+        <div class="meter"><i id="ms${i}"></i></div>
+        <div class="routes">${BUS_LABELS.map((l, b) =>
+          `<label><input type="checkbox" data-rt="${i}-${b}" ${s.routes[b] ? "checked" : ""}>${l}</label>`).join("")}</div>
+      </div>`).join("");
+}
+
+function renderBuses() {
+  $("#buses").innerHTML = preset.graph.buses
+    .map((b, i) => `
+      <div class="row bus">
+        <b>${BUS_LABELS[i]}</b>
+        <select data-out="${i}">${opts(devices.outputs, preset.outputs[i])}</select>
+        <input type="range" min="0" max="2" step="0.01" value="${b.gain}" data-bg="${i}">
+        <button data-bm="${i}" class="${b.mute ? "on" : ""}">M</button>
+        <div class="meter"><i id="mb${i}"></i></div>
+      </div>`).join("");
+}
+
+async function pushGraph() {
+  try { await invoke("set_graph", { graph: preset.graph }); }
+  catch (e) { setStatus("error: " + e); }
+}
+
+async function restartIfRunning() {
+  if (running) await start();
+}
+
+async function start() {
+  try {
+    await invoke("start", { preset });
+    running = true;
+    $("#go").textContent = "Stop";
+    $("#go").classList.add("on");
+    setStatus("running");
+  } catch (e) {
+    running = false;
+    $("#go").textContent = "Start";
+    $("#go").classList.remove("on");
+    setStatus("error: " + e);
+  }
+}
+
+async function stop() {
+  await invoke("stop");
+  running = false;
+  $("#go").textContent = "Start";
+  $("#go").classList.remove("on");
+  setStatus("stopped");
+}
+
+$("#go").addEventListener("click", () => (running ? stop() : start()));
+
+document.addEventListener("input", (ev) => {
+  const t = ev.target;
+  if (t.dataset.sg !== undefined) { preset.graph.strips[+t.dataset.sg].gain = +t.value; pushGraph(); }
+  if (t.dataset.bg !== undefined) { preset.graph.buses[+t.dataset.bg].gain = +t.value; pushGraph(); }
+});
+
+document.addEventListener("change", (ev) => {
+  const t = ev.target;
+  if (t.dataset.in !== undefined) { preset.inputs[+t.dataset.in] = t.value || null; restartIfRunning(); }
+  if (t.dataset.out !== undefined) { preset.outputs[+t.dataset.out] = t.value || null; restartIfRunning(); }
+  if (t.dataset.rt !== undefined) {
+    const [i, b] = t.dataset.rt.split("-").map(Number);
+    preset.graph.strips[i].routes[b] = t.checked; pushGraph();
+  }
+});
+
+document.addEventListener("click", (ev) => {
+  const t = ev.target;
+  if (t.dataset.sm !== undefined) { const s = preset.graph.strips[+t.dataset.sm]; s.mute = !s.mute; renderStrips(); pushGraph(); }
+  if (t.dataset.ss !== undefined) { const s = preset.graph.strips[+t.dataset.ss]; s.solo = !s.solo; renderStrips(); pushGraph(); }
+  if (t.dataset.bm !== undefined) { const b = preset.graph.buses[+t.dataset.bm]; b.mute = !b.mute; renderBuses(); pushGraph(); }
+});
+
+$("#export").addEventListener("click", () => ($("#json").value = JSON.stringify(preset, null, 2)));
+$("#import").addEventListener("click", () => {
+  try {
+    preset = JSON.parse($("#json").value);
+    renderAll();
+    pushGraph();
+    setStatus("preset imported");
+  } catch (e) { setStatus("bad preset: " + e); }
+});
+
+function renderAll() { renderStrips(); renderBuses(); }
+
+async function pollMeters() {
+  try {
+    const m = await invoke("meters");
+    m.strips.forEach((v, i) => setMeter(`ms${i}`, v));
+    m.buses.forEach((v, i) => setMeter(`mb${i}`, v));
+  } catch (_) { /* engine not ready yet */ }
+}
+function setMeter(id, v) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.style.width = Math.min(100, v * 100) + "%";
+  el.classList.toggle("hot", v > 1);
+}
+
+(async () => {
+  try {
+    devices = await invoke("devices");
+    setStatus(`${devices.inputs.length} inputs, ${devices.outputs.length} outputs`);
+  } catch (e) { setStatus("device scan failed: " + e); }
+  renderAll();
+  await pushGraph();
+  setInterval(pollMeters, 80);
+})();
+</script>
+</body>
+</html>

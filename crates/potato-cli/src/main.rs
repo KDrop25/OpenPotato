@@ -13,7 +13,9 @@ fn main() -> Res<()> {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("devices") => println!("{}", serde_json::to_string_pretty(&list_devices()?)?),
-        Some("preset-template") => println!("{}", serde_json::to_string_pretty(&Preset::default())?),
+        Some("preset-template") => {
+            println!("{}", serde_json::to_string_pretty(&Preset::default())?)
+        }
         Some("run") => {
             let path = args.get(2).ok_or("usage: potato-cli run <preset.json>")?;
             let preset: Preset = serde_json::from_str(&fs::read_to_string(path)?)?;
@@ -27,11 +29,17 @@ fn main() -> Res<()> {
             }
         }
         Some("vban-tone") => {
-            let to = args.get(2).ok_or("usage: potato-cli vban-tone <ip:port> <name>")?;
-            let name = args.get(3).ok_or("usage: potato-cli vban-tone <ip:port> <name>")?;
+            let to = args
+                .get(2)
+                .ok_or("usage: potato-cli vban-tone <ip:port> <name>")?;
+            let name = args
+                .get(3)
+                .ok_or("usage: potato-cli vban-tone <ip:port> <name>")?;
             vban_tone(to, name)?;
         }
-        _ => eprintln!("usage: potato-cli devices | preset-template | run <file> | vban-tone <ip:port> <name>"),
+        _ => eprintln!(
+            "usage: potato-cli devices | preset-template | run <file> | vban-tone <ip:port> <name>"
+        ),
     }
     Ok(())
 }
@@ -58,7 +66,17 @@ fn vban_tone(to: &str, name: &str) -> Res<()> {
                 0.3 * (2.0 * std::f32::consts::PI * 1000.0 * t).sin()
             })
             .collect();
-        send(&sock, to, &Packet { sample_rate: rate, channels: 1, name: name.into(), counter, samples })?;
+        send(
+            &sock,
+            to,
+            &Packet {
+                sample_rate: rate,
+                channels: 1,
+                name: name.into(),
+                counter,
+                samples,
+            },
+        )?;
         counter = counter.wrapping_add(1);
         phase += frames;
         sent += frames;

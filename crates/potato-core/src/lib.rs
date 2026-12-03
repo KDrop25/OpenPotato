@@ -2,39 +2,61 @@
 //! Clean-room: written from the design in docs/DESIGN.md, not from VB-Audio code.
 use serde::{Deserialize, Serialize};
 
+pub mod dsp;
+pub use dsp::{Band, BandKind, Comp, Eq, Gate, Limiter, Processor};
+
 /// 5 hardware + 3 virtual inputs.
 pub const STRIPS: usize = 8;
 /// 5 hardware + 3 virtual outputs.
 pub const BUSES: usize = 8;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Strip {
     pub gain: f32,
     pub mute: bool,
     pub solo: bool,
     /// Routing matrix row: which buses this strip feeds.
     pub routes: [bool; BUSES],
+    pub gate: Gate,
+    pub comp: Comp,
 }
 
 impl Default for Strip {
     fn default() -> Self {
-        Strip { gain: 1.0, mute: false, solo: false, routes: [false; BUSES] }
+        Strip {
+            gain: 1.0,
+            mute: false,
+            solo: false,
+            routes: [false; BUSES],
+            gate: Gate::default(),
+            comp: Comp::default(),
+        }
     }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Bus {
     pub gain: f32,
     pub mute: bool,
+    pub eq: Eq,
+    pub limiter: Limiter,
 }
 
 impl Default for Bus {
     fn default() -> Self {
-        Bus { gain: 1.0, mute: false }
+        Bus {
+            gain: 1.0,
+            mute: false,
+            eq: Eq::default(),
+            limiter: Limiter::default(),
+        }
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Graph {
     pub strips: [Strip; STRIPS],
     pub buses: [Bus; BUSES],
@@ -43,15 +65,14 @@ pub struct Graph {
 /// Serialized session: the graph plus which device feeds each strip / receives each bus.
 /// `None` = unused. Names are device names as reported by the host audio API.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Preset {
     pub graph: Graph,
     pub inputs: [Option<String>; STRIPS],
     pub outputs: [Option<String>; BUSES],
     /// Incoming VBAN streams, each feeding one strip (instead of a device).
-    #[serde(default)]
     pub vban_in: Vec<VbanIn>,
     /// Outgoing VBAN streams, each carrying one bus (in addition to any device).
-    #[serde(default)]
     pub vban_out: Vec<VbanOut>,
 }
 
@@ -77,6 +98,19 @@ impl Graph {
     /// `outputs[b]` is bus b's buffer, fully overwritten.
     /// Clamps the bus output to [-1, 1] so a hot mix cannot wrap or blow up the device.
     pub fn mix(&self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
+        self.sum_into(inputs, outputs);
+        for (b, out) in outputs.iter_mut().enumerate() {
+            let bus = self.buses[b];
+            let gain = if bus.mute { 0.0 } else { bus.gain };
+            for s in out.iter_mut() {
+                *s = (*s * gain).clamp(-1.0, 1.0);
+            }
+        }
+    }
+
+    /// Sum audible strips into the buses they route to (strip gain, mute and solo applied).
+    /// Bus gain, mute and clamping are left to the caller (`mix` or `dsp::Processor`).
+    pub fn sum_into(&self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
         for out in outputs.iter_mut() {
             out.fill(0.0);
         }
@@ -94,16 +128,6 @@ impl Graph {
                 for (o, &x) in out.iter_mut().zip(input) {
                     *o += x * strip.gain;
                 }
-            }
-        }
-        for (b, out) in outputs.iter_mut().enumerate() {
-            let bus = self.buses[b];
-            if bus.mute {
-                out.fill(0.0);
-                continue;
-            }
-            for s in out.iter_mut() {
-                *s = (*s * bus.gain).clamp(-1.0, 1.0);
             }
         }
     }
@@ -163,6 +187,28 @@ mod tests {
         g.strips[0].routes[0] = true;
         g.strips[0].gain = 4.0;
         assert_eq!(mix_one(&g, &[1.0])[0], vec![1.0]);
+    }
+
+    /// Presets saved before DSP and VBAN fields existed must still load, with defaults.
+    #[test]
+    fn old_preset_json_still_loads() {
+        let mut v = serde_json::to_value(Preset::default()).unwrap();
+        for s in v["graph"]["strips"].as_array_mut().unwrap() {
+            let o = s.as_object_mut().unwrap();
+            o.remove("gate");
+            o.remove("comp");
+        }
+        for b in v["graph"]["buses"].as_array_mut().unwrap() {
+            let o = b.as_object_mut().unwrap();
+            o.remove("eq");
+            o.remove("limiter");
+        }
+        let o = v.as_object_mut().unwrap();
+        o.remove("vban_in");
+        o.remove("vban_out");
+        let p: Preset = serde_json::from_value(v).unwrap();
+        assert_eq!(p.graph, Graph::default());
+        assert!(p.vban_in.is_empty() && p.vban_out.is_empty());
     }
 
     #[test]

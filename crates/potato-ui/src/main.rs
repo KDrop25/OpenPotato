@@ -39,6 +39,12 @@ fn start(app: State<App>, preset: Preset) -> Cmd<()> {
     Ok(())
 }
 
+/// Fill in defaults for a partial or older preset (serde defaults are the single source).
+#[tauri::command]
+fn normalize(preset: Preset) -> Preset {
+    preset
+}
+
 #[tauri::command]
 fn stop(app: State<App>) -> Cmd<()> {
     *app.engine.lock().map_err(err)? = None;
@@ -63,7 +69,9 @@ fn main() {
             shared: Arc::new(Shared::new(Graph::default())),
             engine: Mutex::new(None),
         })
-        .invoke_handler(tauri::generate_handler![devices, set_graph, start, stop, meters])
+        .invoke_handler(tauri::generate_handler![
+            devices, set_graph, start, stop, meters, normalize
+        ])
         .run(tauri::generate_context!())
         .expect("error while running OpenPotato");
 }

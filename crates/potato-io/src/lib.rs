@@ -3,7 +3,7 @@
 //! f32 device formats only, mono capture (channel 0), mono fan-out on output,
 //! no drift compensation (input overrun drops samples, output underrun plays silence).
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use potato_core::{peak, Graph, Preset, BUSES, STRIPS};
+use potato_core::{peak, Graph, Preset, Processor, BUSES, STRIPS};
 use ringbuf::{traits::*, HeapCons, HeapProd, HeapRb};
 use serde::Serialize;
 use std::{
@@ -74,7 +74,10 @@ fn dev_name(d: &cpal::Device) -> Option<String> {
 pub fn list_devices() -> Res<DeviceList> {
     let host = cpal::default_host();
     let inputs = host.input_devices()?.filter_map(|d| dev_name(&d)).collect();
-    let outputs = host.output_devices()?.filter_map(|d| dev_name(&d)).collect();
+    let outputs = host
+        .output_devices()?
+        .filter_map(|d| dev_name(&d))
+        .collect();
     Ok(DeviceList { inputs, outputs })
 }
 
@@ -86,13 +89,21 @@ fn find(mut devs: impl Iterator<Item = cpal::Device>, name: &str) -> Res<cpal::D
 /// Accept only f32 configs at one shared rate; returns the stream config.
 fn f32_config(sc: cpal::SupportedStreamConfig, rate: &mut Option<u32>) -> Res<cpal::StreamConfig> {
     if sc.sample_format() != cpal::SampleFormat::F32 {
-        return Err(format!("device format {:?} unsupported (need F32)", sc.sample_format()).into());
+        return Err(format!(
+            "device format {:?} unsupported (need F32)",
+            sc.sample_format()
+        )
+        .into());
     }
     let cfg: cpal::StreamConfig = sc.into();
     match *rate {
         None => *rate = Some(cfg.sample_rate),
         Some(r) if r != cfg.sample_rate => {
-            return Err(format!("sample rate mismatch: {r} Hz vs {} Hz (no resampling yet)", cfg.sample_rate).into());
+            return Err(format!(
+                "sample rate mismatch: {r} Hz vs {} Hz (no resampling yet)",
+                cfg.sample_rate
+            )
+            .into());
         }
         _ => {}
     }
@@ -182,7 +193,10 @@ impl Engine {
             }
             let (prod, cons) = HeapRb::<f32>::new(RING).split();
             ins[v.strip] = Some(cons);
-            by_port.entry(v.port).or_default().push((v.name.clone(), prod));
+            by_port
+                .entry(v.port)
+                .or_default()
+                .push((v.name.clone(), prod));
         }
         for (port, sinks) in by_port {
             let sock = UdpSocket::bind(("0.0.0.0", port))
@@ -205,9 +219,18 @@ impl Engine {
             if v.name.len() > 16 {
                 return Err(format!("VBAN out: stream name {:?} is over 16 bytes", v.name).into());
             }
-            let to: SocketAddr = v.to.parse().map_err(|e| format!("VBAN out: bad address {:?}: {e}", v.to))?;
+            let to: SocketAddr =
+                v.to.parse()
+                    .map_err(|e| format!("VBAN out: bad address {:?}: {e}", v.to))?;
             let sock = UdpSocket::bind(if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
-            vban.push(VbanSink { bus: v.bus, sock, to, name: v.name.clone(), rate, counter: 0 });
+            vban.push(VbanSink {
+                bus: v.bus,
+                sock,
+                to,
+                name: v.name.clone(),
+                rate,
+                counter: 0,
+            });
         }
 
         {
@@ -215,10 +238,15 @@ impl Engine {
             threads.push(
                 thread::Builder::new()
                     .name("potato-mixer".into())
-                    .spawn(move || mix_loop(&shared, &running, ins, outs, vban))?,
+                    .spawn(move || mix_loop(&shared, &running, rate, ins, outs, vban))?,
             );
         }
-        Ok(Engine { running, threads, rate, _streams: streams })
+        Ok(Engine {
+            running,
+            threads,
+            rate,
+            _streams: streams,
+        })
     }
 
     /// The session sample rate (from the devices, or 48 kHz for a VBAN-only session).
@@ -238,15 +266,25 @@ impl Drop for Engine {
 
 /// Receive VBAN audio on one socket; push channel 0 of each matching stream into its strip ring.
 /// Packets at another sample rate are dropped (no resampling yet), with one warning.
-fn vban_receive(sock: &UdpSocket, running: &AtomicBool, rate: u32, mut sinks: Vec<(String, HeapProd<f32>)>) {
+fn vban_receive(
+    sock: &UdpSocket,
+    running: &AtomicBool,
+    rate: u32,
+    mut sinks: Vec<(String, HeapProd<f32>)>,
+) {
     let mut buf = [0u8; 2048]; // max VBAN packet is 1464 bytes
     let mut warned = false;
     while running.load(Ordering::Relaxed) {
         let Ok(n) = sock.recv(&mut buf) else { continue }; // timeout or oversized datagram
-        let Ok(p) = potato_vban::decode(&buf[..n]) else { continue };
+        let Ok(p) = potato_vban::decode(&buf[..n]) else {
+            continue;
+        };
         if p.sample_rate != rate {
             if !warned {
-                eprintln!("VBAN in: stream {:?} is {} Hz, session is {rate} Hz; dropping", p.name, p.sample_rate);
+                eprintln!(
+                    "VBAN in: stream {:?} is {} Hz, session is {rate} Hz; dropping",
+                    p.name, p.sample_rate
+                );
                 warned = true;
             }
             continue;
@@ -268,6 +306,7 @@ fn vban_receive(sock: &UdpSocket, running: &AtomicBool, rate: u32, mut sinks: Ve
 fn mix_loop(
     shared: &Shared,
     running: &AtomicBool,
+    rate: u32,
     mut ins: [Option<HeapCons<f32>>; STRIPS],
     mut outs: [Option<HeapProd<f32>>; BUSES],
     mut vban: Vec<VbanSink>,
@@ -275,6 +314,7 @@ fn mix_loop(
     let mut in_bufs = [[0.0f32; BLOCK]; STRIPS];
     let mut out_bufs = [[0.0f32; BLOCK]; BUSES];
     let mut stale = [false; STRIPS];
+    let mut dsp = Processor::new(rate);
     let mut waiting: Option<Instant> = None;
     let ready = |c: &Option<HeapCons<f32>>| c.as_ref().is_some_and(|c| c.occupied_len() >= BLOCK);
 
@@ -290,7 +330,8 @@ fn mix_loop(
             thread::sleep(Duration::from_micros(500));
             continue;
         }
-        let lagging: [bool; STRIPS] = array::from_fn(|i| ins[i].is_some() && !stale[i] && !ready(&ins[i]));
+        let lagging: [bool; STRIPS] =
+            array::from_fn(|i| ins[i].is_some() && !stale[i] && !ready(&ins[i]));
         if lagging.contains(&true) {
             let since = *waiting.get_or_insert_with(Instant::now);
             if since.elapsed() < STALL {
@@ -314,9 +355,9 @@ fn mix_loop(
             note_peak(&shared.strip_peak[i], peak(buf));
         }
         {
-            let in_refs: [&[f32]; STRIPS] = array::from_fn(|i| &in_bufs[i][..]);
+            let mut in_refs: Vec<&mut [f32]> = in_bufs.iter_mut().map(|b| &mut b[..]).collect();
             let mut out_refs: Vec<&mut [f32]> = out_bufs.iter_mut().map(|b| &mut b[..]).collect();
-            graph.mix(&in_refs, &mut out_refs);
+            dsp.run(&graph, &mut in_refs, &mut out_refs);
         }
         for (b, p) in outs.iter_mut().enumerate() {
             note_peak(&shared.bus_peak[b], peak(&out_bufs[b]));
@@ -344,15 +385,24 @@ mod tests {
     use super::*;
     use potato_core::{VbanIn, VbanOut};
 
-    fn rings() -> ([Option<HeapCons<f32>>; STRIPS], [Option<HeapProd<f32>>; BUSES]) {
+    fn rings() -> (
+        [Option<HeapCons<f32>>; STRIPS],
+        [Option<HeapProd<f32>>; BUSES],
+    ) {
         (array::from_fn(|_| None), array::from_fn(|_| None))
     }
 
     /// Run the mixer on the given rings until bus 0's ring holds `want` samples (or 2 s pass).
-    fn run_until(shared: &Arc<Shared>, ins: [Option<HeapCons<f32>>; STRIPS], outs: [Option<HeapProd<f32>>; BUSES], out_c: &mut HeapCons<f32>, want: usize) {
+    fn run_until(
+        shared: &Arc<Shared>,
+        ins: [Option<HeapCons<f32>>; STRIPS],
+        outs: [Option<HeapProd<f32>>; BUSES],
+        out_c: &mut HeapCons<f32>,
+        want: usize,
+    ) {
         let running = Arc::new(AtomicBool::new(true));
         let (sh, r) = (shared.clone(), running.clone());
-        let h = thread::spawn(move || mix_loop(&sh, &r, ins, outs, Vec::new()));
+        let h = thread::spawn(move || mix_loop(&sh, &r, DEFAULT_RATE, ins, outs, Vec::new()));
         let t0 = Instant::now();
         while out_c.occupied_len() < want && t0.elapsed() < Duration::from_secs(2) {
             thread::sleep(Duration::from_millis(1));
@@ -402,12 +452,24 @@ mod tests {
     fn engine_vban_in_to_vban_out() {
         let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
         rx.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let in_port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let in_port = UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
 
         let mut preset = Preset::default();
         preset.graph.strips[0].routes[0] = true;
-        preset.vban_in.push(VbanIn { strip: 0, port: in_port, name: "in".into() });
-        preset.vban_out.push(VbanOut { bus: 0, to: rx.local_addr().unwrap().to_string(), name: "out".into() });
+        preset.vban_in.push(VbanIn {
+            strip: 0,
+            port: in_port,
+            name: "in".into(),
+        });
+        preset.vban_out.push(VbanOut {
+            bus: 0,
+            to: rx.local_addr().unwrap().to_string(),
+            name: "out".into(),
+        });
         let engine = Engine::start(Arc::new(Shared::new(preset.graph)), &preset).unwrap();
         assert_eq!(engine.rate(), DEFAULT_RATE);
 
@@ -415,7 +477,13 @@ mod tests {
         let mut buf = [0u8; 2048];
         let mut got = None;
         for counter in 0..40 {
-            let pkt = potato_vban::Packet { sample_rate: DEFAULT_RATE, channels: 1, name: "in".into(), counter, samples: vec![0.25; BLOCK] };
+            let pkt = potato_vban::Packet {
+                sample_rate: DEFAULT_RATE,
+                channels: 1,
+                name: "in".into(),
+                counter,
+                samples: vec![0.25; BLOCK],
+            };
             potato_vban::send(&tx, SocketAddr::from(([127, 0, 0, 1], in_port)), &pkt).unwrap();
             thread::sleep(Duration::from_millis(5));
             rx.set_nonblocking(true).unwrap();

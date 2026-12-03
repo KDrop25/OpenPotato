@@ -17,6 +17,11 @@ button.primary{background:var(--accent);color:#06201d;border-color:var(--accent)
 select,input[type=range]{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px}
 .row{display:grid;grid-template-columns:70px 220px 170px 34px 34px 140px 1fr;gap:8px;align-items:center;padding:6px 8px;background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:6px}
 .row.bus{grid-template-columns:70px 220px 170px 34px 140px}
+.row details{grid-column:1/-1;color:var(--muted)}
+.row summary{cursor:pointer;font-size:12px}
+.f{display:inline-flex;gap:4px;align-items:center;margin:3px 10px 3px 0;font-size:12px;color:var(--muted)}
+.f input[type=number]{width:72px}
+.band{display:block}
 .row.vb{grid-template-columns:80px 110px 170px 1fr 34px}
 input[type=number],input.txt{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px}
 .routes{display:flex;gap:6px;flex-wrap:wrap}
@@ -57,16 +62,42 @@ const $ = (s) => document.querySelector(s);
 const setStatus = (t) => ($("#status").textContent = t);
 let running = false;
 let devices = { inputs: [], outputs: [] };
-let preset = {
-  graph: {
-    strips: Array.from({ length: 8 }, () => ({ gain: 1, mute: false, solo: false, routes: Array(8).fill(false) })),
-    buses: Array.from({ length: 8 }, () => ({ gain: 1, mute: false })),
-  },
-  inputs: Array(8).fill(null),
-  outputs: Array(8).fill(null),
-  vban_in: [],
-  vban_out: [],
-};
+let preset = null; // filled from the backend's defaults at startup
+
+const num = (path, label, val, step = 1) =>
+  `<label class="f">${label}<input class="txt" type="number" step="${step}" value="${val}" data-path="${path}"></label>`;
+const tog = (path, label, on) =>
+  `<label class="f"><input type="checkbox" data-path="${path}" ${on ? "checked" : ""}><b>${label}</b></label>`;
+
+function stripDsp(i, s) {
+  const p = `graph.strips.${i}`;
+  return `<details><summary>Gate / compressor</summary>
+    <div>${tog(`${p}.gate.enabled`, "Gate", s.gate.enabled)}
+      ${num(`${p}.gate.threshold_db`, "threshold dB", s.gate.threshold_db)}
+      ${num(`${p}.gate.attack_ms`, "attack ms", s.gate.attack_ms, 0.1)}
+      ${num(`${p}.gate.release_ms`, "release ms", s.gate.release_ms)}</div>
+    <div>${tog(`${p}.comp.enabled`, "Compressor", s.comp.enabled)}
+      ${num(`${p}.comp.threshold_db`, "threshold dB", s.comp.threshold_db)}
+      ${num(`${p}.comp.ratio`, "ratio", s.comp.ratio, 0.1)}
+      ${num(`${p}.comp.attack_ms`, "attack ms", s.comp.attack_ms, 0.1)}
+      ${num(`${p}.comp.release_ms`, "release ms", s.comp.release_ms)}
+      ${num(`${p}.comp.makeup_db`, "makeup dB", s.comp.makeup_db, 0.5)}</div>
+  </details>`;
+}
+
+function busDsp(i, b) {
+  const p = `graph.buses.${i}`;
+  const names = { LowShelf: "Low shelf", Peak: "Peak", HighShelf: "High shelf" };
+  return `<details><summary>EQ / limiter</summary>
+    <div>${tog(`${p}.eq.enabled`, "EQ", b.eq.enabled)}</div>
+    ${b.eq.bands.map((band, k) => `<span class="band"><span class="f">${names[band.kind] ?? band.kind}</span>
+      ${num(`${p}.eq.bands.${k}.freq`, "Hz", band.freq)}
+      ${num(`${p}.eq.bands.${k}.gain_db`, "dB", band.gain_db, 0.5)}
+      ${num(`${p}.eq.bands.${k}.q`, "Q", band.q, 0.05)}</span>`).join("")}
+    <div>${tog(`${p}.limiter.enabled`, "Limiter", b.limiter.enabled)}
+      ${num(`${p}.limiter.ceiling_db`, "ceiling dB", b.limiter.ceiling_db, 0.5)}</div>
+  </details>`;
+}
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 const opts = (list, selected) =>
@@ -85,6 +116,7 @@ function renderStrips() {
         <div class="meter"><i id="ms${i}"></i></div>
         <div class="routes">${BUS_LABELS.map((l, b) =>
           `<label><input type="checkbox" data-rt="${i}-${b}" ${s.routes[b] ? "checked" : ""}>${l}</label>`).join("")}</div>
+        ${stripDsp(i, s)}
       </div>`).join("");
 }
 
@@ -97,6 +129,7 @@ function renderBuses() {
         <input type="range" min="0" max="2" step="0.01" value="${b.gain}" data-bg="${i}">
         <button data-bm="${i}" class="${b.mute ? "on" : ""}">M</button>
         <div class="meter"><i id="mb${i}"></i></div>
+        ${busDsp(i, b)}
       </div>`).join("");
 }
 
@@ -166,6 +199,15 @@ document.addEventListener("change", (ev) => {
   const t = ev.target;
   if (t.dataset.in !== undefined) { preset.inputs[+t.dataset.in] = t.value || null; restartIfRunning(); }
   if (t.dataset.out !== undefined) { preset.outputs[+t.dataset.out] = t.value || null; restartIfRunning(); }
+  if (t.dataset.path !== undefined) {
+    const v = t.type === "checkbox" ? t.checked : +t.value;
+    if (t.type !== "checkbox" && !Number.isFinite(v)) return;
+    const keys = t.dataset.path.split(".");
+    let o = preset;
+    for (const k of keys.slice(0, -1)) o = o[k];
+    o[keys[keys.length - 1]] = v;
+    pushGraph();
+  }
   if (t.dataset.vi !== undefined) {
     const [k, f] = t.dataset.vi.split("-");
     preset.vban_in[+k][f] = f === "name" ? t.value : +t.value; restartIfRunning();
@@ -182,26 +224,25 @@ document.addEventListener("change", (ev) => {
 
 document.addEventListener("click", (ev) => {
   const t = ev.target;
-  if (t.dataset.sm !== undefined) { const s = preset.graph.strips[+t.dataset.sm]; s.mute = !s.mute; renderStrips(); pushGraph(); }
-  if (t.dataset.ss !== undefined) { const s = preset.graph.strips[+t.dataset.ss]; s.solo = !s.solo; renderStrips(); pushGraph(); }
+  if (t.dataset.sm !== undefined) { const s = preset.graph.strips[+t.dataset.sm]; s.mute = !s.mute; t.classList.toggle("on", s.mute); pushGraph(); }
+  if (t.dataset.ss !== undefined) { const s = preset.graph.strips[+t.dataset.ss]; s.solo = !s.solo; t.classList.toggle("on", s.solo); pushGraph(); }
   if (t.dataset.vdel !== undefined) {
     const [kind, k] = t.dataset.vdel.split("-");
     (kind === "in" ? preset.vban_in : preset.vban_out).splice(+k, 1); renderVban(); restartIfRunning();
   }
-  if (t.dataset.bm !== undefined) { const b = preset.graph.buses[+t.dataset.bm]; b.mute = !b.mute; renderBuses(); pushGraph(); }
+  if (t.dataset.bm !== undefined) { const b = preset.graph.buses[+t.dataset.bm]; b.mute = !b.mute; t.classList.toggle("on", b.mute); pushGraph(); }
 });
 
 $("#addIn").addEventListener("click", () => { preset.vban_in.push({ strip: 5, port: 6980, name: "" }); renderVban(); restartIfRunning(); });
 $("#addOut").addEventListener("click", () => { preset.vban_out.push({ bus: 5, to: "127.0.0.1:6980", name: "OpenPotato" }); renderVban(); restartIfRunning(); });
 
 $("#export").addEventListener("click", () => ($("#json").value = JSON.stringify(preset, null, 2)));
-$("#import").addEventListener("click", () => {
+$("#import").addEventListener("click", async () => {
   try {
-    preset = JSON.parse($("#json").value);
-    preset.vban_in ??= [];
-    preset.vban_out ??= [];
+    preset = await invoke("normalize", { preset: JSON.parse($("#json").value) });
     renderAll();
-    pushGraph();
+    await pushGraph();
+    await restartIfRunning();
     setStatus("preset imported");
   } catch (e) { setStatus("bad preset: " + e); }
 });
@@ -223,6 +264,7 @@ function setMeter(id, v) {
 }
 
 (async () => {
+  preset = await invoke("normalize", { preset: {} });
   try {
     devices = await invoke("devices");
     setStatus(`${devices.inputs.length} inputs, ${devices.outputs.length} outputs`);

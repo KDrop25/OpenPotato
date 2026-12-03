@@ -17,3 +17,26 @@ tauri = { version = "2", features = [] }
 potato-core.workspace = true
 potato-io.workspace = true
 serde.workspace = true
+tauri-plugin-global-shortcut = "2"
+serde_json = "1"
+tiny_http = "0.12"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+getrandom = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Devices_FunctionDiscovery",
+    "Media_Control",
+    "Foundation",
+    "Foundation_Collections",
+] }
+windows-core = "0.62"

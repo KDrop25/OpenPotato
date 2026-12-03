@@ -3,12 +3,31 @@
 use potato_core::{Graph, Preset, BUSES, STRIPS};
 use potato_io::{list_devices, DeviceList, Engine, Heard, NetStat, Shared};
 use serde::Serialize;
-use std::sync::{Arc, Mutex};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 use tauri::State;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+#[cfg(windows)]
+mod media;
+mod remote;
+#[cfg(windows)]
+#[allow(non_snake_case)] // COM method names
+mod winaudio;
 
 struct App {
     shared: Arc<Shared>,
     engine: Mutex<Option<Engine>>,
+    /// Hotkey and remote events for the UI, which polls them.
+    events: Arc<remote::Events>,
+    /// Mixer state the UI publishes for the phone remote.
+    published: Arc<Mutex<Value>>,
+    remote: Mutex<Option<remote::Remote>>,
+    /// Registered global shortcut id -> the accelerator string the UI asked for.
+    hotkeys: Arc<Mutex<HashMap<u32, String>>>,
 }
 
 type Cmd<T> = Result<T, String>;
@@ -91,11 +110,7 @@ struct Status {
 #[tauri::command]
 fn status(app: State<App>) -> Cmd<Status> {
     let eng = app.engine.lock().map_err(err)?;
-    // Connecting a UDP socket sends nothing; it only picks the outgoing interface.
-    let local_ip = std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| s.connect("192.0.2.1:9").and(s.local_addr()))
-        .ok()
-        .map(|a| a.ip().to_string());
+    let local_ip = remote::local_ip();
     Ok(Status {
         running: eng.is_some(),
         rate: eng.as_ref().map_or(0, Engine::rate),
@@ -111,11 +126,172 @@ fn vban_scan(port: u16) -> Cmd<Vec<Heard>> {
     potato_io::scan(port, std::time::Duration::from_millis(1500)).map_err(err)
 }
 
+// --- Per-app audio and media controls (Windows; empty elsewhere) ---
+
+#[cfg(windows)]
+use winaudio::AppAudio;
+#[cfg(not(windows))]
+type AppAudio = Value;
+
+#[tauri::command(async)]
+fn apps() -> Cmd<Vec<AppAudio>> {
+    #[cfg(windows)]
+    return winaudio::apps();
+    #[cfg(not(windows))]
+    Ok(Vec::new())
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn set_app_volume(pid: u32, volume: f32) -> Cmd<()> {
+    winaudio::set_volume(pid, volume)
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn set_app_mute(pid: u32, muted: bool) -> Cmd<()> {
+    winaudio::set_mute(pid, muted)
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn set_app_device(pid: u32, device: Option<String>) -> Cmd<()> {
+    winaudio::set_device(pid, device.as_deref())
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn media() -> Cmd<Vec<media::MediaItem>> {
+    media::list()
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn media_cmd(id: Option<String>, cmd: String) -> Cmd<()> {
+    media::command(id.as_deref(), &cmd)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn unsupported() -> Cmd<()> {
+    Err("not supported on this system yet".into())
+}
+
+// --- Global keyboard shortcuts ---
+
+#[derive(Serialize)]
+struct HotkeyResult {
+    failed: Vec<Value>,
+}
+
+/// Replace all global shortcuts with `accels` (empty = shortcuts off).
+#[tauri::command]
+fn set_hotkeys(app: tauri::AppHandle, state: State<App>, accels: Vec<String>) -> Cmd<HotkeyResult> {
+    let gs = app.global_shortcut();
+    gs.unregister_all().map_err(err)?;
+    let mut map = state.hotkeys.lock().map_err(err)?;
+    map.clear();
+    let mut failed = Vec::new();
+    for accel in accels {
+        let res = accel
+            .parse::<Shortcut>()
+            .map_err(err)
+            .and_then(|sc| gs.register(sc).map(|_| sc).map_err(err));
+        match res {
+            Ok(sc) => {
+                map.insert(sc.id(), accel);
+            }
+            Err(e) => failed.push(json!({ "accel": accel, "error": e })),
+        }
+    }
+    Ok(HotkeyResult { failed })
+}
+
+#[tauri::command]
+fn poll_events(app: State<App>) -> Vec<Value> {
+    app.events.drain()
+}
+
+// --- Phone remote ---
+
+#[derive(Serialize)]
+struct RemoteStatus {
+    running: bool,
+    url: String,
+    qr_svg: String,
+    clients: usize,
+}
+
+fn remote_status_of(r: &Option<remote::Remote>) -> RemoteStatus {
+    match r {
+        Some(r) => RemoteStatus {
+            running: true,
+            url: r.url.clone(),
+            qr_svg: r.qr_svg.clone(),
+            clients: r.clients(),
+        },
+        None => RemoteStatus {
+            running: false,
+            url: String::new(),
+            qr_svg: String::new(),
+            clients: 0,
+        },
+    }
+}
+
+#[tauri::command]
+fn remote_start(app: State<App>, port: u16) -> Cmd<RemoteStatus> {
+    let mut r = app.remote.lock().map_err(err)?;
+    *r = None; // free the old port first (a restart may reuse it)
+    *r = Some(remote::start(
+        port,
+        app.published.clone(),
+        app.events.clone(),
+    )?);
+    Ok(remote_status_of(&r))
+}
+
+#[tauri::command]
+fn remote_stop(app: State<App>) -> Cmd<()> {
+    *app.remote.lock().map_err(err)? = None;
+    Ok(())
+}
+
+#[tauri::command]
+fn remote_status(app: State<App>) -> Cmd<RemoteStatus> {
+    Ok(remote_status_of(&*app.remote.lock().map_err(err)?))
+}
+
+#[tauri::command]
+fn publish_state(app: State<App>, state: Value) -> Cmd<()> {
+    *app.published.lock().map_err(err)? = state;
+    Ok(())
+}
+
 fn main() {
+    let events = Arc::new(remote::Events::default());
+    let hotkeys: Arc<Mutex<HashMap<u32, String>>> = Arc::default();
+    let shortcut_plugin = {
+        let (events, hotkeys) = (events.clone(), hotkeys.clone());
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(move |_app, sc, ev| {
+                if ev.state == ShortcutState::Pressed {
+                    if let Some(accel) = hotkeys.lock().unwrap().get(&sc.id()) {
+                        events.push(json!({ "kind": "hotkey", "accel": accel }));
+                    }
+                }
+            })
+            .build()
+    };
     tauri::Builder::default()
+        .plugin(shortcut_plugin)
         .manage(App {
             shared: Arc::new(Shared::new(Graph::default())),
             engine: Mutex::new(None),
+            events,
+            published: Arc::new(Mutex::new(Value::Null)),
+            remote: Mutex::new(None),
+            hotkeys,
         })
         .invoke_handler(tauri::generate_handler![
             devices,
@@ -127,7 +303,24 @@ fn main() {
             auto_assign_cables,
             cables,
             status,
-            vban_scan
+            vban_scan,
+            apps,
+            set_hotkeys,
+            poll_events,
+            remote_start,
+            remote_stop,
+            remote_status,
+            publish_state,
+            #[cfg(windows)]
+            set_app_volume,
+            #[cfg(windows)]
+            set_app_mute,
+            #[cfg(windows)]
+            set_app_device,
+            #[cfg(windows)]
+            media,
+            #[cfg(windows)]
+            media_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenPotato");

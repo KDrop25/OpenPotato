@@ -4,13 +4,17 @@
 //! no drift compensation (input overrun drops samples, output underrun plays silence).
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use potato_core::{peak, Graph, Preset, Processor, BUSES, HW_BUSES, HW_STRIPS, STRIPS};
+
+mod net;
+use net::{new_stat, RxStream, Stat, TxStream};
+pub use net::{scan, Heard, NetStat};
 use ringbuf::{traits::*, HeapCons, HeapProd, HeapRb};
 use serde::Serialize;
 use std::{
     array,
     collections::HashMap,
     error::Error,
-    net::{SocketAddr, UdpSocket},
+    net::{IpAddr, SocketAddr, UdpSocket},
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         Arc, Mutex, OnceLock,
@@ -213,21 +217,13 @@ fn f32_config(sc: cpal::SupportedStreamConfig, rate: &mut Option<u32>) -> Res<cp
     Ok(cfg)
 }
 
-/// One outgoing VBAN stream, fed by a bus from the mixer thread.
-struct VbanSink {
-    bus: usize,
-    sock: UdpSocket,
-    to: SocketAddr,
-    name: String,
-    rate: u32,
-    counter: u32,
-}
-
 /// A running session. Dropping it stops the mixer, the VBAN receivers and all device streams.
 pub struct Engine {
     running: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     rate: u32,
+    net: Vec<Stat>,
+    heard: Arc<Mutex<Vec<Heard>>>,
     _streams: Vec<cpal::Stream>,
 }
 
@@ -290,54 +286,82 @@ impl Engine {
 
         let rate = rate.unwrap_or(DEFAULT_RATE);
 
-        // VBAN in: one socket and thread per port, dispatching by stream name to strips.
-        let mut by_port: HashMap<u16, Vec<(String, HeapProd<f32>)>> = HashMap::new();
-        for v in &preset.vban_in {
+        // VBAN in: one socket and thread per port, dispatching by stream name and sender.
+        let mut net = Vec::new();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut by_port: HashMap<u16, Vec<RxStream>> = HashMap::new();
+        for (k, v) in preset.vban_in.iter().enumerate() {
             if v.strip >= STRIPS {
                 return Err(format!("VBAN in: strip {} out of range", v.strip + 1).into());
             }
             if ins[v.strip].is_some() {
                 return Err(format!("VBAN in: strip {} already has an input", v.strip + 1).into());
             }
+            let from = match v.from.trim() {
+                "" => None,
+                ip => Some(
+                    ip.parse::<IpAddr>()
+                        .map_err(|e| format!("VBAN in: bad sender IP {ip:?}: {e}"))?,
+                ),
+            };
             let (prod, cons) = HeapRb::<f32>::new(RING).split();
             ins[v.strip] = Some(cons);
-            by_port
-                .entry(v.port)
-                .or_default()
-                .push((v.name.clone(), prod));
+            let stat = new_stat("in", k, &v.name);
+            net.push(stat.clone());
+            let prefill = (rate as usize * v.jitter_ms as usize / 1000).min(RING / 2);
+            by_port.entry(v.port).or_default().push(RxStream::new(
+                v.name.clone(),
+                from,
+                prefill,
+                prod,
+                stat,
+            ));
         }
-        for (port, sinks) in by_port {
-            let sock = UdpSocket::bind(("0.0.0.0", port))
-                .map_err(|e| format!("VBAN in: cannot listen on UDP {port}: {e}"))?;
+        for (port, streams) in by_port {
+            let sock = UdpSocket::bind(("0.0.0.0", port)).map_err(|e| {
+                format!("VBAN in: cannot listen on UDP {port} (another app may use it): {e}")
+            })?;
             sock.set_read_timeout(Some(Duration::from_millis(100)))?;
-            let (running, w) = (running.clone(), waker.clone());
+            let (running, w, heard) = (running.clone(), waker.clone(), heard.clone());
             threads.push(
                 thread::Builder::new()
                     .name(format!("potato-vban-rx-{port}"))
-                    .spawn(move || vban_receive(&sock, &running, &w, rate, sinks))?,
+                    .spawn(move || net::receive(&sock, &running, &w, rate, streams, &heard))?,
             );
         }
 
-        // VBAN out: sockets owned by the mixer thread, one packet per mixed block.
+        // VBAN out: sockets owned by the mixer thread, sent after each mixed block.
         let mut vban = Vec::new();
-        for v in &preset.vban_out {
+        for (k, v) in preset.vban_out.iter().enumerate() {
             if v.bus >= BUSES {
                 return Err(format!("VBAN out: bus {} out of range", v.bus + 1).into());
             }
             if v.name.len() > 16 {
                 return Err(format!("VBAN out: stream name {:?} is over 16 bytes", v.name).into());
             }
+            if !(1..=8).contains(&v.channels) {
+                return Err(format!("VBAN out: {} channels (1 to 8 allowed)", v.channels).into());
+            }
             let to: SocketAddr =
                 v.to.parse()
                     .map_err(|e| format!("VBAN out: bad address {:?}: {e}", v.to))?;
             let sock = UdpSocket::bind(if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
-            vban.push(VbanSink {
+            let stat = new_stat("out", k, &v.name);
+            {
+                let mut s = stat.lock().unwrap();
+                (s.peer, s.rate, s.channels, s.format) = (v.to.clone(), rate, v.channels, v.format);
+            }
+            net.push(stat.clone());
+            vban.push(TxStream {
                 bus: v.bus,
                 sock,
                 to,
                 name: v.name.clone(),
+                format: v.format,
+                channels: v.channels,
                 rate,
                 counter: 0,
+                stat,
             });
         }
 
@@ -353,6 +377,8 @@ impl Engine {
             running,
             threads,
             rate,
+            net,
+            heard,
             _streams: streams,
         })
     }
@@ -360,6 +386,16 @@ impl Engine {
     /// The session sample rate (from the devices, or 48 kHz for a VBAN-only session).
     pub fn rate(&self) -> u32 {
         self.rate
+    }
+
+    /// Live status of every VBAN stream, incoming then outgoing, in preset order.
+    pub fn net_stats(&self) -> Vec<NetStat> {
+        self.net.iter().map(net::snapshot).collect()
+    }
+
+    /// Streams heard on this session's listening ports, matched or not.
+    pub fn heard(&self) -> Vec<Heard> {
+        self.heard.lock().unwrap().clone()
     }
 }
 
@@ -369,43 +405,6 @@ impl Drop for Engine {
         for h in self.threads.drain(..) {
             let _ = h.join();
         }
-    }
-}
-
-/// Receive VBAN audio on one socket; push channel 0 of each matching stream into its strip ring.
-/// Packets at another sample rate are dropped (no resampling yet), with one warning.
-fn vban_receive(
-    sock: &UdpSocket,
-    running: &AtomicBool,
-    waker: &Waker,
-    rate: u32,
-    mut sinks: Vec<(String, HeapProd<f32>)>,
-) {
-    let mut buf = [0u8; 2048]; // max VBAN packet is 1464 bytes
-    let mut warned = false;
-    while running.load(Ordering::Relaxed) {
-        let Ok(n) = sock.recv(&mut buf) else { continue }; // timeout or oversized datagram
-        let Ok(p) = potato_vban::decode(&buf[..n]) else {
-            continue;
-        };
-        if p.sample_rate != rate {
-            if !warned {
-                eprintln!(
-                    "VBAN in: stream {:?} is {} Hz, session is {rate} Hz; dropping",
-                    p.name, p.sample_rate
-                );
-                warned = true;
-            }
-            continue;
-        }
-        for (name, prod) in sinks.iter_mut() {
-            if name.is_empty() || *name == p.name {
-                for &s in p.samples.iter().step_by(p.channels) {
-                    let _ = prod.try_push(s);
-                }
-            }
-        }
-        wake(waker);
     }
 }
 
@@ -421,7 +420,7 @@ fn mix_loop(
     rate: u32,
     mut ins: [Option<HeapCons<f32>>; STRIPS],
     mut outs: [Option<HeapProd<f32>>; BUSES],
-    mut vban: Vec<VbanSink>,
+    mut vban: Vec<TxStream>,
 ) {
     let mut in_bufs = [[0.0f32; BLOCK]; STRIPS];
     let mut out_bufs = [[0.0f32; BLOCK]; BUSES];
@@ -506,16 +505,7 @@ fn mix_loop(
             }
         }
         for v in vban.iter_mut() {
-            let pkt = potato_vban::Packet {
-                sample_rate: v.rate,
-                channels: 1,
-                name: v.name.clone(),
-                counter: v.counter,
-                samples: out_bufs[v.bus].to_vec(),
-            };
-            // A lost UDP packet is not fatal; the receiver plays silence for it.
-            let _ = potato_vban::send(&v.sock, v.to, &pkt);
-            v.counter = v.counter.wrapping_add(1);
+            v.send(&out_bufs[v.bus]);
         }
     }
 }
@@ -525,6 +515,7 @@ mod tests {
     use super::*;
     use potato_core::{VbanIn, VbanOut};
 
+    #[allow(clippy::type_complexity)]
     fn rings() -> (
         [Option<HeapCons<f32>>; STRIPS],
         [Option<HeapProd<f32>>; BUSES],
@@ -695,11 +686,14 @@ mod tests {
             strip: 0,
             port: in_port,
             name: "in".into(),
+            jitter_ms: 0,
+            ..Default::default()
         });
         preset.vban_out.push(VbanOut {
             bus: 0,
             to: rx.local_addr().unwrap().to_string(),
             name: "out".into(),
+            ..Default::default()
         });
         let engine = Engine::start(Arc::new(Shared::new(preset.graph)), &preset).unwrap();
         assert_eq!(engine.rate(), DEFAULT_RATE);
@@ -711,6 +705,7 @@ mod tests {
             let pkt = potato_vban::Packet {
                 sample_rate: DEFAULT_RATE,
                 channels: 1,
+                format: potato_core::Format::Float32,
                 name: "in".into(),
                 counter,
                 samples: vec![0.25; BLOCK],
@@ -728,5 +723,114 @@ mod tests {
         assert_eq!(got.name, "out");
         assert_eq!(got.sample_rate, DEFAULT_RATE);
         assert!(got.samples.iter().all(|&s| (s - 0.25).abs() < 1e-6));
+    }
+
+    fn free_port() -> u16 {
+        UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    /// Two engines chained over UDP on localhost, paced in real time like a live stream:
+    /// source -> engine A (strip 1 -> A1) -> VBAN int16 stereo -> engine B -> VBAN float32 -> listener.
+    /// Each packet carries a marker level, so the listener measures loss and per-packet latency.
+    #[test]
+    fn two_engines_vban_chain_loopback() {
+        use potato_core::Format;
+        const N: u32 = 600; // 3.2 s at 48 kHz, 256 frames per packet
+        let (port_a, port_b) = (free_port(), free_port());
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+
+        let chain = |port: u16, to: String, format: Format, channels: usize| {
+            let mut p = Preset::default();
+            p.graph.strips[0].routes[0] = true;
+            p.vban_in.push(VbanIn {
+                strip: 0,
+                port,
+                name: "s".into(),
+                ..Default::default()
+            });
+            p.vban_out.push(VbanOut {
+                bus: 0,
+                to,
+                name: "s".into(),
+                format,
+                channels,
+            });
+            Engine::start(Arc::new(Shared::new(p.graph)), &p).unwrap()
+        };
+        let b = chain(
+            port_b,
+            rx.local_addr().unwrap().to_string(),
+            Format::Float32,
+            1,
+        );
+        let a = chain(port_a, format!("127.0.0.1:{port_b}"), Format::Int16, 2);
+
+        let listener = thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            let mut got = Vec::new(); // (arrival, marker, counter)
+            while let Ok(n) = rx.recv(&mut buf) {
+                let p = potato_vban::decode(&buf[..n]).unwrap();
+                got.push((
+                    Instant::now(),
+                    (p.samples[0] * 1024.0).round() as u32,
+                    p.counter,
+                ));
+            }
+            got
+        });
+
+        let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let to = SocketAddr::from(([127, 0, 0, 1], port_a));
+        let start = Instant::now();
+        let mut sent_at = Vec::new();
+        for k in 0..N {
+            let due =
+                start + Duration::from_secs_f64((k as usize * BLOCK) as f64 / DEFAULT_RATE as f64);
+            if let Some(w) = due.checked_duration_since(Instant::now()) {
+                thread::sleep(w);
+            }
+            let marker = k % 900 + 1; // level marker/1024, exact enough through int16
+            let pkt = potato_vban::Packet {
+                sample_rate: DEFAULT_RATE,
+                channels: 1,
+                format: Format::Float32,
+                name: "s".into(),
+                counter: k,
+                samples: vec![marker as f32 / 1024.0; BLOCK],
+            };
+            sent_at.push(Instant::now());
+            potato_vban::send(&tx, to, &pkt).unwrap();
+        }
+        let got = listener.join().unwrap();
+        let (sa, sb) = (a.net_stats(), b.net_stats());
+        drop((a, b));
+
+        let gaps = got.windows(2).filter(|w| w[1].2 != w[0].2 + 1).count();
+        let mut seen: Vec<u32> = got.iter().map(|g| g.1).filter(|&m| m > 0).collect();
+        seen.dedup();
+        let mut lat_ms: Vec<f64> = got
+            .iter()
+            .filter(|g| g.1 > 0)
+            .map(|&(t, m, _)| (t - sent_at[(m - 1) as usize]).as_secs_f64() * 1000.0)
+            .collect();
+        lat_ms.sort_by(f64::total_cmp);
+        let pct = |q: f64| lat_ms[((lat_ms.len() - 1) as f64 * q) as usize];
+        eprintln!(
+            "VBAN chain: sent {N}, received {} packets, {} distinct markers, {gaps} counter gaps; latency ms p50 {:.2} p99 {:.2} max {:.2}; A in {:?}; B in {:?}",
+            got.len(), seen.len(), pct(0.5), pct(0.99), pct(1.0),
+            (sa[0].packets, sa[0].lost, sa[0].late, sa[0].jitter_ms),
+            (sb[0].packets, sb[0].lost, sb[0].late, sb[0].jitter_ms),
+        );
+        assert_eq!(seen, (1..=N).collect::<Vec<_>>(), "every packet, in order");
+        assert_eq!(gaps, 0);
+        assert_eq!((sa[0].lost, sb[0].lost, sb[0].late), (0, 0, 0));
+        assert_eq!((sb[0].channels, sb[0].format), (2, Format::Int16));
+        assert!(pct(0.5) < 30.0, "median latency {:.1} ms", pct(0.5));
     }
 }

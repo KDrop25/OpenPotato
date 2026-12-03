@@ -10,7 +10,7 @@ is derived from VB-Audio binaries, drivers, or copied code.
 | `potato-core` | Mixer model (`Graph`, `Strip`, `Bus`), routing matrix, solo/mute/gain, block mixing, `Preset` (serde JSON). No I/O, no threads. |
 | `potato-io` | cpal device streams, one ring buffer per device, a mixer thread, peak meters. |
 | `potato-vban` | VBAN audio packets (encode, decode, UDP send/recv). |
-| `potato-cli` | Headless: `devices`, `preset-template`, `run <preset>`, `vban-tone <ip:port> <name>`. |
+| `potato-cli` | Headless: `devices`, `cables`, `preset-template`, `run <preset>` (prints meters and stream stats), `vban-tone <ip:port> <name> [rate]`. |
 | `potato-ui` | Tauri shell + plain HTML/JS frontend in `crates/potato-ui/ui`. |
 
 ## Topology
@@ -47,9 +47,9 @@ Signal path per block: strip input -> gate -> compressor -> strip gain/mute/solo
 
 ## VBAN (spec revision 13, checked against the PDF)
 
-- `potato-vban`: PCM float32 only. Enforces the spec's 1436-byte data limit (`max_frames(ch)`), 16-byte stream names, PCM codec bits 4-7 = 0.
-- `preset.vban_in`: a stream (by name, or any if empty) on a local UDP port feeds one strip. One socket and receiver thread per port; channel 0 of the stream is used. Packets at another sample rate are dropped with one warning.
-- `preset.vban_out`: a bus is sent as a mono stream, one 256-frame packet per mixed block, from the mixer thread.
+- `potato-vban`: PCM int16/24/32 and float32/64. Enforces the spec's 1436-byte data limit (`max_frames(ch, format)`), 16-byte stream names, PCM codec bits 4-7 = 0.
+- `potato-io::net`: receivers (reorder window, jitter prefill, 500 ms timeout, RFC 3550 jitter, per-stream stats) and senders (bus -> packets, format and channel count per stream).
+- `preset.vban_in` feeds a strip (downmixed to mono); `preset.vban_out` sends a bus. Details and test numbers: `docs/network.md`.
 - Session rate is the devices' rate, or 48 kHz for a VBAN-only session.
 
 ## Known ceilings (deliberate)

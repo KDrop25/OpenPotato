@@ -2484,6 +2484,7 @@ dependencies = [
 name = "potato-core"
 version = "0.1.0"
 dependencies = [
+ "potato-vban",
  "serde",
  "serde_json",
 ]
@@ -2513,6 +2514,9 @@ dependencies = [
 [[package]]
 name = "potato-vban"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "potential_utf"

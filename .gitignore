@@ -3,3 +3,4 @@ target/
 /driver/packages/
 /driver/**/x64/
 /dist/
+/tools/driver-test.log

@@ -4,6 +4,7 @@
 //!   potato-cli preset-template > preset.json
 //!   potato-cli run preset.json
 //!   potato-cli vban-tone <ip:port> <stream-name> [sample-rate]
+//!   potato-cli loopback-test <cable-playback-device> <cable-capture-device>
 use potato_core::Preset;
 use potato_io::{find_cables, list_devices, Engine, Shared};
 use std::{error::Error, fs, net::UdpSocket, sync::Arc, thread, time::Duration};
@@ -46,8 +47,18 @@ fn main() -> Res<()> {
             let rate = args.get(4).map(|r| r.parse()).transpose()?.unwrap_or(48_000);
             vban_tone(to, name, rate)?;
         }
+        Some("loopback-test") => {
+            let usage = "usage: potato-cli loopback-test <cable playback device> <cable capture device>";
+            let (play, cap) = (args.get(2).ok_or(usage)?, args.get(3).ok_or(usage)?);
+            let r = potato_io::loopback_test(play, cap)?;
+            println!("{}", serde_json::to_string_pretty(&r)?);
+            if r.correlation < 0.95 {
+                return Err(format!("FAIL: recording does not match the signal (correlation {:.3})", r.correlation).into());
+            }
+            println!("PASS");
+        }
         _ => eprintln!(
-            "usage: potato-cli devices | cables | preset-template | run <file> | vban-tone <ip:port> <name> [rate]"
+            "usage: potato-cli devices | cables | preset-template | run <file> | vban-tone <ip:port> <name> [rate] | loopback-test <play> <capture>"
         ),
     }
     Ok(())

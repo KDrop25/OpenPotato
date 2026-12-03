@@ -5,7 +5,9 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use potato_core::{peak, Graph, Preset, Processor, BUSES, HW_BUSES, HW_STRIPS, STRIPS};
 
+mod loopback;
 mod net;
+pub use loopback::{loopback_test, LoopbackReport};
 use net::{new_stat, RxStream, Stat, TxStream};
 pub use net::{scan, Heard, NetStat};
 use ringbuf::{traits::*, HeapCons, HeapProd, HeapRb};

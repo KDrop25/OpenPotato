@@ -49,16 +49,21 @@ self-made test certificate (`driver/cable/x64/Release/package.cer`).
 ### Install for testing (changes boot settings, read first)
 
 Windows loads this driver only in test-signing mode, because it is not signed by Microsoft.
+The staged procedure, with its current state, is in `docs/driver-test-state.md`. In short:
 
 1. Turn Secure Boot off in the UEFI/BIOS setup (test-signing cannot be enabled while it is on).
+   If BitLocker is on, have the recovery key ready first.
 2. Admin PowerShell: `bcdedit /set testsigning on`, then reboot. A "Test Mode" watermark appears.
-3. Admin PowerShell: `driver\install-test.ps1`.
+3. `tools\install-driver.ps1` (asks for admin; trusts the test certificate and installs).
+4. Check it: `potato-cli loopback-test "<cable speaker>" "<cable microphone>"` plays 1 s of
+   -40 dBFS noise into the cable and checks the recording matches (it refuses non-virtual devices).
 
 Anti-cheat software (for example Call of Duty's Ricochet, Valorant's Vanguard) may refuse to
 run, or flag the PC, while test-signing is on. To go back:
 
-    driver\install-test.ps1 -Remove
-    bcdedit /set testsigning off      # then reboot, and turn Secure Boot back on
+    tools\uninstall-driver.ps1        # removes the driver and the test certificate
+    tools\revert-testsigning.ps1      # bcdedit /set testsigning off; then reboot
+    # then turn Secure Boot back on in the BIOS
 
 A kernel driver bug can crash Windows; a VM is the safer place to test.
 

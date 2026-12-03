@@ -23,13 +23,23 @@ lost and late packets, jitter, buffered audio, bitrate and a level meter.
 
 ### Windows firewall
 
-Windows blocks unsolicited incoming UDP by default. The first time OpenPotato listens, Windows
-may ask whether to allow it on private networks; allow it. To add the rule by hand (admin
-PowerShell):
+Windows blocks incoming network audio, discovery and the phone remote until OpenPotato is allowed.
+The app shows an **Allow OpenPotato** button (Network view, phone remote dialog, first-run setup):
+one Windows admin prompt adds an inbound rule for OpenPotato on Private networks, and removes any
+old Block rule Windows created if its own prompt was dismissed. If the current network is marked
+Public, the button offers to include it (tick it only on a network you trust, or mark the network
+Private in Windows Settings).
 
-    New-NetFirewallRule -DisplayName "OpenPotato VBAN" -Direction Inbound -Protocol UDP -LocalPort 6980 -Action Allow -Profile Private
+### Finding streams and PCs
 
-Sending needs no rule.
+- **Find incoming streams** listens on the VBAN port for 1.5 s and lists every stream being sent
+  to this PC; **Add** turns one into an input.
+- **OpenPotato PCs on this network** broadcasts a question on UDP 6990; every OpenPotato with
+  "Let other PCs find this one" on answers with its name and VBAN port. **Send my audio here**
+  creates an outgoing stream to it; **Listen to this PC** creates an incoming stream filtered to
+  its address. The other PC adds the matching side the same way.
+- **Network adapter** (`preset.bind_ip`): bind all network audio, scans and the phone remote to
+  one adapter (for example the wired LAN, not a VPN). Empty = all adapters.
 
 ## How receiving works
 

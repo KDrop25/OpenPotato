@@ -7,17 +7,26 @@ See `docs/DESIGN.md` for the architecture and its known limits.
 
 ## Features
 
-- 8 strips (5 hardware, 3 virtual) and 8 buses (A1-A5, B1-B3) with a full routing matrix,
-  gain, mute, solo and peak meters.
-- Strip noise gate and compressor; bus 4-band EQ and limiter.
-- Network audio over VBAN (spec revision 13): incoming streams feed strips, buses go out as
-  streams, with reordering, a jitter buffer, timeouts, live stats and discovery. See `docs/network.md`.
-- Auto-assignment of installed virtual cables to the virtual strips and buses.
-- Presets as JSON; older presets keep loading as features are added. The app autosaves the
-  session and keeps named presets.
-- UI: first-run setup, channel strips with segmented meters, one-click routing chips and a
-  routing matrix, an effects drawer, a Network panel, dark and light themes, keyboard
-  shortcuts (press `?` in the app).
+- **Easy mode** (default): microphone, speakers (one or several at once), apps, now playing,
+  phone remote. **Advanced mode**: the full console with 8 strips (5 hardware, 3 virtual),
+  8 buses (A1-A5, B1-B3), routing matrix, gain, mute, solo and meters.
+- Any number of input and output devices at once, at different sample rates: the first
+  output is the clock master; every other device is resampled with drift tracking.
+- Stereo strips; buses carry front and back pairs for quad, 5.1 and 7.1 outputs.
+- Per channel: bass / mid / treble. Per input strip: Color, Modulation (chorus) and Position
+  (pan, front/back) panels; noise gate and compressor. Per bus: 4-band EQ and limiter.
+- Per-app audio (Windows): every app playing sound, with its own volume, mute, meter and output
+  device. Music apps (Spotify and others) are recognised; now playing with play/pause/next/previous.
+- Global keyboard shortcuts per input and output (off by default), optional takeover of the
+  keyboard volume keys.
+- Phone remote: a page served on your network, paired by scanning a QR code (random token).
+- Network audio over VBAN (spec revision 13): scan for streams sent to this PC and add them in
+  one click; find other OpenPotato PCs on the network and connect to them; choose the network
+  adapter; one-click Windows Firewall permission. See `docs/network.md`.
+- Auto-assignment of installed virtual cables; an own virtual cable driver (test build,
+  `docs/virtual-devices.md`).
+- Presets as JSON; older presets keep loading as features are added. First-run setup wizard,
+  dark and light themes, keyboard shortcuts in the app (press `?`).
 
 ## Install (Windows)
 

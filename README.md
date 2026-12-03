@@ -7,8 +7,9 @@ See `docs/DESIGN.md` for the architecture and its known limits.
 
 ## Features
 
-- **Easy mode** (default): microphone, speakers (one or several at once), apps, now playing,
-  phone remote. **Advanced mode**: the full console with 8 strips (5 hardware, 3 virtual),
+- **Easy mode** (default): inputs on the left, outputs on the right. Add a microphone, an
+  app (it gets its own virtual cable), all desktop audio or a network stream; play on one or
+  several devices, to apps as a microphone, or over the network. Tone knobs per input and output. **Advanced mode**: the full console with 8 strips (5 hardware, 3 virtual),
   8 buses (A1-A5, B1-B3), routing matrix, gain, mute, solo and meters.
 - Any number of input and output devices at once, at different sample rates: the first
   output is the clock master; every other device is resampled with drift tracking.

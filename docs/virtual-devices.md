@@ -67,6 +67,26 @@ run, or flag the PC, while test-signing is on. To go back:
 
 A kernel driver bug can crash Windows; a VM is the safer place to test.
 
+### Cables per app, Desktop audio and default devices
+
+The driver supports any number of cables: each is its own device (`ROOT\OpenPotatoCable`) with
+its own loopback buffer, so cables never hear each other (tested: -40 dBFS noise into one cable,
+peak 0.0 on another).
+
+- **Add input > App** creates a cable named after the app ("Speakers (OpenPotato Spotify)",
+  one Windows admin prompt), points the app's output at it (Windows remembers this per app) and
+  records the cable on an input. Removing the input removes the cable.
+- **Desktop audio** and **To apps** use two cables, "OpenPotato Desktop" and "OpenPotato Mic".
+  With the user's consent (first-run setup or adding Desktop audio), OpenPotato makes the
+  Desktop cable the Windows default playback device and the Mic cable the default recording
+  device, for the Default and Communications roles. The previous devices are saved
+  (`%APPDATA%\OpenPotato\previous-defaults.json`) and put back by Settings > Restore, by removing
+  those inputs, and by the uninstaller.
+- While Desktop audio is the default, PC sound only plays while OpenPotato runs; setup offers
+  "Start OpenPotato when I sign in" for that reason.
+- Cable helpers: `OpenPotato.exe --cable create <name>... | remove <instance>...` (run elevated
+  by the app itself) and `OpenPotato.exe --restore-defaults`.
+
 ## Own drivers: shipping
 
 

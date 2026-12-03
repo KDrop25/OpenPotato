@@ -20,7 +20,7 @@ let recording = null; // index of the bind being recorded
 
 const chName = (t) => {
   const [kind, i] = t.split("-");
-  const dev = shortDev(kind === "strip" ? preset.inputs[+i] : preset.outputs[+i]);
+  const dev = kind === "strip" ? stripUsed(+i) && stripName(+i) : busUsed(+i) && busName(+i);
   return `${label(kind, +i)}${dev ? ` · ${dev}` : ""}`;
 };
 const channelTargets = () => [...preset.graph.strips.map((_, i) => `strip-${i}`), ...BUS.map((_, i) => `bus-${i}`)];
@@ -255,11 +255,10 @@ async function setRemote(on) {
 
 const dbOf = (g) => (g <= 0 ? -60 : Math.round(200 * Math.log10(g)) / 10);
 function mixerState() {
-  const inUse = (kind, i) => (kind === "strip" ? !!preset.inputs[i] || !!netIn(i) : !!preset.outputs[i] || netOut(i).length > 0);
+  const inUse = (kind, i) => (kind === "strip" ? stripUsed(i) : busUsed(i));
   const ch = (kind, i) => {
     const o = channel(kind, i);
-    const dev = kind === "strip" ? preset.inputs[i] : preset.outputs[i];
-    return { i, label: label(kind, i), name: shortDev(dev) || label(kind, i), db: dbOf(o.gain), mute: o.mute,
+    return { i, label: label(kind, i), name: kind === "strip" ? stripName(i) : busName(i), db: dbOf(o.gain), mute: o.mute,
       level: +shown[kind === "strip" ? i : 8 + i].toFixed(2) };
   };
   return {

@@ -53,7 +53,10 @@ function toast(msg, { kind = "", action, onAction, ms = 5000 } = {}) {
   t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button class="btn sm">${esc(action)}</button>` : ""}`;
   const done = () => t.remove();
   if (action) $("button", t).addEventListener("click", () => { onAction(); done(); });
-  $("#toasts").append(t);
+  const box = $("#toasts");
+  box.append(t);
+  box.hidePopover(); // re-show to stay above any modal dialog (top layer: last shown is on top)
+  box.showPopover();
   setTimeout(done, kind === "err" ? Math.max(ms, 8000) : ms);
 }
 
@@ -114,6 +117,7 @@ async function restartIfRunning() { save(); if (running) await start(); }
 // Each input and output is a column card; cards are grouped hardware / virtual. Details
 // (tone, sound shaping, dynamics, EQ) live in the side panel opened with the sliders button or E.
 const BANDS = ["bass", "mid", "treble"];
+const toneBase = (kind, i) => `graph.${kind === "strip" ? "strips" : "buses"}.${i}.tone`;
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const chOf = (kind, i) => (kind === "strip" ? preset.graph.strips : preset.graph.buses)[i];
 
@@ -124,7 +128,7 @@ function scaleHTML() {
 
 // Bass / mid / treble knobs (knob.js); `pre` keeps ids unique per place they appear.
 const toneKnobs = (kind, i, pre, size = "", who = label(kind, i)) => BANDS.map((b) => knobHTML({
-  path: `graph.${kind}s.${i}.tone.${b}`, text: cap(b), name: `${who} ${b}`, size, id: `${pre}-${kind}-${i}-${b}`,
+  path: `${toneBase(kind, i)}.${b}`, text: cap(b), name: `${who} ${b}`, size, id: `${pre}-${kind}-${i}-${b}`,
 })).join("");
 const miniToneHTML = (kind, i) => `<div class="tone" role="group" aria-label="${label(kind, i)} tone">${toneKnobs(kind, i, "tn", "sm")}</div>`;
 
@@ -135,16 +139,13 @@ function fxButton(kind, i, active) {
 }
 
 function stripHTML(s, i) {
-  const vb = netIn(i);
   const name = stripLabel(i);
   const shaped = Object.keys(PADS).filter((k) => padOn(s, k)).map((k) => PADS[k].label);
-  const src = vb
-    ? `<p class="src" title="Fed by network stream ${esc(vb.name || "(any)")} on port ${vb.port}">${icon("network")}<span>${esc(vb.name || "Any stream")} :${vb.port}</span></p>`
-    : `<label class="vh" for="dev-in-${i}">Input device for ${name}</label>
-       <select id="dev-in-${i}" class="dev${preset.inputs[i] ? "" : " none"}" data-in="${i}" title="${esc(preset.inputs[i] || "No input device")}">${opts(devices.inputs, preset.inputs[i], "No input")}</select>`;
+  const src = `<label class="vh" for="dev-in-${i}">Source for ${name}</label>
+    <select id="dev-in-${i}" class="dev${stripUsed(i) ? "" : " none"}" data-in="${i}" title="${esc(stripUsed(i) ? `${stripName(i)}${preset.inputs[i] ? ` (${preset.inputs[i]})` : ""}` : "No input")}">${stripSelectHTML(i)}</select>`;
   return `<article class="ch strip" data-sel="strip-${i}" aria-labelledby="sn${i}">
     <div class="ch-head">
-      <h3 id="sn${i}">${name}</h3>
+      <h3 id="sn${i}">${name}</h3>${kindBadge("strip", i)}
       ${shaped.length ? `<span class="shape-dot" title="Sound shaping on: ${shaped.join(", ")}"><span class="vh">Sound shaping on: ${shaped.join(", ")}</span></span>` : ""}
       ${fxButton("strip", i, s.gate.enabled || s.comp.enabled)}
     </div>
@@ -172,11 +173,11 @@ function stripHTML(s, i) {
 function busHTML(b, i) {
   const nets = netOut(i);
   return `<article class="ch bus" data-sel="bus-${i}" aria-labelledby="bn${i}">
-    <div class="ch-head"><h3 id="bn${i}">${BUS[i]}</h3>
+    <div class="ch-head"><h3 id="bn${i}">${BUS[i]}</h3>${kindBadge("bus", i)}
       ${nets.length ? `<span class="net-tag" title="Also sent over the network to ${esc(nets.map((n) => n.to).join(", "))}">${icon("network")}VBAN</span>` : ""}
       ${fxButton("bus", i, b.eq.enabled || b.limiter.enabled)}</div>
     <label class="vh" for="dev-out-${i}">Output device for ${BUS[i]}</label>
-    <select id="dev-out-${i}" class="dev${preset.outputs[i] ? "" : " none"}" data-out="${i}" title="${esc(preset.outputs[i] || "No output device")}">${opts(devices.outputs, preset.outputs[i], "No output")}</select>
+    <select id="dev-out-${i}" class="dev${preset.outputs[i] ? "" : " none"}" data-out="${i}" title="${esc(busUsed(i) ? busName(i) : "No output device")}">${busSelectHTML(i)}</select>
     <div class="channel">
       <input class="fader v" type="range" min="${FMIN}" max="${FMAX}" step="5" value="${toFader(b.gain)}" data-gain="bus-${i}" aria-label="${BUS[i]} volume" aria-valuetext="${dbText(b.gain)} dB" title="Volume (double-click for 0 dB)">
       <div class="scale" aria-hidden="true">${scaleHTML()}</div>
@@ -205,10 +206,9 @@ function renderMatrix() {
   const g = preset.graph;
   $("#matrix").innerHTML = `<table class="matrix">
     <caption class="vh">Routing: inputs are rows, outputs are columns</caption>
-    <thead><tr><td></td>${BUS.map((b, k) => `<th scope="col">${b}<small title="${esc(preset.outputs[k] || "")}">${esc(shortDev(preset.outputs[k]) || "—")}</small></th>`).join("")}</tr></thead>
+    <thead><tr><td></td>${BUS.map((b, k) => `<th scope="col">${b}<small title="${esc(preset.outputs[k] || "")}">${esc(busUsed(k) ? busName(k) : "—")}</small></th>`).join("")}</tr></thead>
     <tbody>${g.strips.map((s, i) => {
-      const vb = netIn(i);
-      const src = vb ? `VBAN ${vb.name || "any"} :${vb.port}` : shortDev(preset.inputs[i]) || "No input";
+      const src = stripUsed(i) ? stripName(i) : "No input";
       return `<tr id="row${i}"><th scope="row">${stripLabel(i)}<small>${esc(src)}</small></th>${BUS.map((b, k) =>
         `<td><button class="cell" data-rt="${i}-${k}" aria-pressed="${s.routes[k]}" aria-label="${stripLabel(i)} to ${b}" title="${stripLabel(i)} → ${b}"></button></td>`).join("")}</tr>`;
     }).join("")}</tbody></table>`;
@@ -489,7 +489,7 @@ function fxHTML(kind, i) {
 function openFx(kind, i) {
   sel = { kind, i };
   markSel();
-  const dev = shortDev(kind === "strip" ? preset.inputs[i] : preset.outputs[i]);
+  const dev = kind === "strip" ? stripUsed(i) && stripName(i) : busUsed(i) && busName(i);
   $("#fx-title").textContent = `${label(kind, i)}${dev ? ` · ${dev}` : ""}`;
   $("#fx-body").innerHTML = fxHTML(kind, i);
   if (!$("#fx").open) openDialog($("#fx"));
@@ -719,7 +719,7 @@ document.addEventListener("click", async (e) => {
   } else if (d.tonereset) {
     const [kind, i] = d.tonereset.split("-");
     for (const b of BANDS) { // every copy of the knob updates in place; focus stays on this button
-      const k = $(`[data-knob="graph.${kind}s.${i}.tone.${b}"]`);
+      const k = $(`[data-knob="${toneBase(kind, i)}.${b}"]`);
       if (k) setKnob(k, 0); else chOf(kind, +i).tone[b] = 0;
     }
     pushGraph();
@@ -757,8 +757,8 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("change", (e) => {
   const t = e.target;
   const d = t.dataset;
-  if (d.in !== undefined) { preset.inputs[+d.in] = t.value || null; rerender(); restartIfRunning(); }
-  else if (d.out !== undefined) { preset.outputs[+d.out] = t.value || null; rerender(); restartIfRunning(); }
+  if (d.in !== undefined) pickStripSource(+d.in, t.value, t); // easy.js: same flows as Add input
+  else if (d.out !== undefined) pickBusOutput(+d.out, t.value, t);
   else if (d.path && t.type === "checkbox") {
     setPath(d.path, t.checked);
     t.closest(".fx-sec").classList.toggle("off", !t.checked);

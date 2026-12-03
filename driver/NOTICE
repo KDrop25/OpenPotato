@@ -1,0 +1,11 @@
+OpenPotato virtual cable driver (driver/cable)
+
+This directory is NOT under the app's MIT OR Apache-2.0 license. It is a modified copy of
+Microsoft's "SimpleAudioSample" from https://github.com/microsoft/Windows-driver-samples
+(audio/simpleaudiosample, commit bc62075), Copyright (c) Microsoft Corporation, licensed
+under the Microsoft Public License (MS-PL); see cable/LICENSE-MS-PL.txt. The whole
+driver/ directory, including OpenPotato's changes, is distributed under MS-PL.
+
+OpenPotato changes (2026): device names and hardware ID (ROOT\OpenPotatoCable), a 16-bit
+microphone format, and a render-to-capture loopback ring in Source/Main/minwavertstream.cpp.
+No VB-Audio code, binaries or drivers were used.

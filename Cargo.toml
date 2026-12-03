@@ -4,7 +4,7 @@ members = ["crates/potato-core", "crates/potato-io", "crates/potato-vban", "crat
 
 [workspace.package]
 edition = "2021"
-license = "MIT OR Apache-2.0"   # placeholder: pick before first public release
+license = "MIT OR Apache-2.0"
 version = "0.1.0"
 
 [workspace.dependencies]

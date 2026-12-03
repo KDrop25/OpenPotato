@@ -13,7 +13,8 @@
         "title": "OpenPotato",
         "width": 1180,
         "height": 800,
-        "minWidth": 900
+        "minWidth": 640,
+        "minHeight": 520
       }
     ],
     "security": {

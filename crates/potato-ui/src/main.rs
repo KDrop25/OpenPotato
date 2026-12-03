@@ -47,6 +47,12 @@ fn auto_assign_cables(mut preset: Preset) -> Cmd<(Preset, usize)> {
     Ok((preset, filled))
 }
 
+/// Installed virtual cables (shown in first-run setup).
+#[tauri::command]
+fn cables() -> Cmd<Vec<potato_io::Cable>> {
+    Ok(potato_io::find_cables(&list_devices().map_err(err)?))
+}
+
 /// Fill in defaults for a partial or older preset (serde defaults are the single source).
 #[tauri::command]
 fn normalize(preset: Preset) -> Preset {
@@ -119,6 +125,7 @@ fn main() {
             meters,
             normalize,
             auto_assign_cables,
+            cables,
             status,
             vban_scan
         ])

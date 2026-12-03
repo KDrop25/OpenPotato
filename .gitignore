@@ -1,2 +1,5 @@
 target/
 /graft/
+/driver/packages/
+/driver/**/x64/
+/dist/

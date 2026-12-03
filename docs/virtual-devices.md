@@ -19,11 +19,55 @@ second on that cable even with nothing writing to it; that is the cable, not the
 Do not route a cable's capture back into the same cable: that is a zero-slack feedback loop
 and it glitches (it also howls in any mixer).
 
-## Own drivers: blocked
+## Own driver (Windows, test build)
+
+`driver/cable` is a virtual cable driver: one speaker endpoint and one microphone endpoint,
+both 48 kHz 16-bit stereo. Whatever apps play into the speaker ("OpenPotato Virtual Cable")
+comes out of the microphone. Auto-assign picks it up like any other cable.
+
+- Based on Microsoft's `SimpleAudioSample` from Windows-driver-samples (MS-PL, see
+  `driver/cable/LICENSE-MS-PL.txt`; those files stay under MS-PL). Not derived from VB-Audio.
+- Changes: device names and hardware ID `ROOT\OpenPotatoCable`, a 16-bit microphone format,
+  and a loopback ring in `Source/Main/minwavertstream.cpp` (`LoopPut`, `LoopTake`): render
+  writes into it, capture reads from it, 20 ms prime, 60 ms cap (older audio dropped), silence
+  and re-prime on underrun. Nonpaged, spin-locked.
+- Ceilings: one cable per driver, one fixed format, no drift correction (both streams run off
+  the same clock, so drift is near zero).
+
+### Build
+
+Needs Visual Studio 2022 Build Tools with the "Windows Driver Kit" component
+(`Component.Microsoft.Windows.DriverKit.BuildTools`). The WDK itself comes from NuGet:
+
+    cd driver
+    nuget restore packages.config -PackagesDirectory packages
+    msbuild cable\SimpleAudioSample.sln -p:Configuration=Release -p:Platform=x64 -p:SpectreMitigation=false
+
+Output: `driver/cable/x64/Release/package/` (`.sys`, `.inf`, `.cat`), signed with the WDK's
+self-made test certificate (`driver/cable/x64/Release/package.cer`).
+
+### Install for testing (changes boot settings, read first)
+
+Windows loads this driver only in test-signing mode, because it is not signed by Microsoft.
+
+1. Turn Secure Boot off in the UEFI/BIOS setup (test-signing cannot be enabled while it is on).
+2. Admin PowerShell: `bcdedit /set testsigning on`, then reboot. A "Test Mode" watermark appears.
+3. Admin PowerShell: `driver\install-test.ps1`.
+
+Anti-cheat software (for example Call of Duty's Ricochet, Valorant's Vanguard) may refuse to
+run, or flag the PC, while test-signing is on. To go back:
+
+    driver\install-test.ps1 -Remove
+    bcdedit /set testsigning off      # then reboot, and turn Secure Boot back on
+
+A kernel driver bug can crash Windows; a VM is the safer place to test.
+
+## Own drivers: shipping
+
 
 | Platform | What it takes | Blocker |
 |---|---|---|
-| Windows | Kernel-mode WaveRT driver, e.g. adapted from Microsoft's SysVAD sample (MS-PL), built with the WDK. | Distribution needs Microsoft attestation signing through Partner Center, which requires an EV code-signing certificate (paid, yearly, tied to a verified company identity). Local testing needs test-signing mode (`bcdedit /set testsigning on`), which weakens the machine's security and needs a reboot. A kernel driver bug blue-screens the machine, so this belongs in a VM. |
+| Windows | Done as a test build (above). | Distribution needs Microsoft attestation signing through Partner Center, which requires an EV code-signing certificate (paid, yearly, tied to a verified company identity). Local testing needs test-signing mode (`bcdedit /set testsigning on`), which weakens the machine's security and needs a reboot. A kernel driver bug blue-screens the machine, so this belongs in a VM. |
 | macOS | User-space AudioServerPlugIn (HAL plug-in), like BlackHole. | Needs a Mac to build and test, and an Apple Developer ID (paid, yearly) to sign and notarize it. |
 | Linux | No driver needed: PipeWire/PulseAudio null sinks are virtual devices. | cpal's ALSA backend only sees ALSA PCMs (`default`, `pipewire`), not individual PipeWire sinks, so per-sink routing needs a PipeWire-native or JACK backend in `potato-io`. Not built, and not testable on the Windows dev machine. |
 

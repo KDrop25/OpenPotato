@@ -42,7 +42,8 @@ must use the same sample rate.
 
 ## Virtual cables
 
-OpenPotato does not install a virtual audio device yet. Use VB-Cable (Windows), BlackHole
+OpenPotato has its own virtual cable driver for Windows as a test build (`driver/`); it
+needs Windows test-signing mode until it is signed by Microsoft. Otherwise use VB-Cable (Windows), BlackHole
 (macOS) or similar, then press **Auto-assign virtual cables** in the UI (or run
 `potato-cli cables`). See `docs/virtual-devices.md`, including why our own drivers are blocked.
 

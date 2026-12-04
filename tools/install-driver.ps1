@@ -1,12 +1,17 @@
 # Install the OpenPotato virtual cable driver (test build). Safe to re-run.
 # Needs Windows test-signing mode ON (this script never changes boot settings).
 # Opens an admin prompt if needed; writes tools\driver-test.log.
+# -StoreOnly: only trust the certificate and add the driver to the driver store (what the app
+# needs to create its cables); skip the "OpenPotato Virtual Cable" test device.
+param([switch]$StoreOnly)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 $log = Join-Path $PSScriptRoot "driver-test.log"
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
-    $p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`""
+    $argv = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"")
+    if ($StoreOnly) { $argv += "-StoreOnly" }
+    $p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList $argv
     Get-Content $log -Tail 20
     exit $p.ExitCode
 }
@@ -22,6 +27,7 @@ try {
     foreach ($store in "Root", "TrustedPublisher") { Import-Certificate -FilePath $cer -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null }
     Write-Host "Certificate trusted (Root, TrustedPublisher)."
     pnputil /add-driver "$pkg\SimpleAudioSample.inf" /install
+    if ($StoreOnly) { Write-Host "RESULT: installed (driver store only)"; return }
     $dev = Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains $hwid }
     if ($dev) {
         Write-Host "Device already present: $($dev.InstanceId) ($($dev.Status))."

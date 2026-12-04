@@ -147,6 +147,7 @@ async function migApply() {
   setActiveConfig(cname);
   done(cableErr ? `Imported. App cables were not created (${cableErr}); those inputs keep using VB-Cable.`
     : `Moved from VoiceMeeter${made.length ? `, with ${made.length} app cable${made.length > 1 ? "s" : ""}` : ""}.${mig.vmRunning ? " Close VoiceMeeter before turning audio on." : ""}`);
+  if (isDriverErr(cableErr)) driverGuide(); // after installing it, importing again gives each app its cable
 }
 
 dlg.addEventListener("click", async (e) => {

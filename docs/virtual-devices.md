@@ -2,7 +2,7 @@
 
 ## What works today: existing virtual cables
 
-OpenPotato does not ship a driver. It uses virtual cables that are already installed:
+Besides its own cable driver (below), OpenPotato uses virtual cables that are already installed:
 
 - `potato-cli cables` (and the UI's **Auto-assign virtual cables** button) find cables: a
   virtual-looking driver that appears as both an output and an input, paired by the driver
@@ -45,6 +45,27 @@ Needs Visual Studio 2022 Build Tools with the "Windows Driver Kit" component
 
 Output: `driver/cable/x64/Release/package/` (`.sys`, `.inf`, `.cat`), signed with the WDK's
 self-made test certificate (`driver/cable/x64/Release/package.cer`).
+
+The app ships a copy of that package in `crates/potato-ui/driver/` (tracked, bundled as a
+Tauri resource next to `OpenPotato.exe`). **After rebuilding the driver, copy the three files
+there again** (`copy driver\cable\x64\Release\package\* crates\potato-ui\driver\`) or the
+installer keeps shipping the old build.
+
+### What the installer and the app do
+
+- The installer runs `OpenPotato.exe --install-system`: if Windows is in test mode and the
+  driver is not in the driver store yet, it adds the bundled package (`pnputil /add-driver
+  ... /install`) and creates the Desktop and Mic cables in the same elevated run (one admin
+  prompt, plus Windows' own "install this driver software?" prompt, because the test
+  certificate is not trusted). With test mode off it skips the driver and cables quietly.
+- No certificate is imported anywhere: a shipped test root would be trusted on every PC.
+- Settings › PC sound (and the first-run setup's PC sound step) shows the driver status:
+  Installed, Not installed (with **Install driver**), or Can't load because test mode is off
+  (with the steps to turn it on and the anti-cheat warning). Making a cable without the
+  driver opens the same guide, and retries after installing.
+- The uninstaller removes the cables and the OpenPotato driver package. A test certificate
+  that `tools\install-driver.ps1` trusted on a development PC stays; `tools\uninstall-driver.ps1`
+  removes it.
 
 ### Install for testing (changes boot settings, read first)
 

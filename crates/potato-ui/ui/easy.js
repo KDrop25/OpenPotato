@@ -236,10 +236,13 @@ function busy(text) {
   setNote(text);
 }
 function unbusy() { for (const c of $$("button, input, select", $("#e-dlg-body"))) if (!c.title) c.disabled = false; }
-function driverFail(e) {
+// A cable could not be made. Driver trouble opens the driver guide, which runs `retry` after
+// installing it.
+function driverFail(e, retry) {
   unbusy();
   setNote(`${DRIVER_NOTE} ${e}`, true);
-  toast(`${DRIVER_NOTE} (${e})`, { kind: "err" });
+  if (isDriverErr(e)) driverGuide(retry);
+  else toast(`${DRIVER_NOTE} (${e})`, { kind: "err" });
 }
 function done(msg) {
   if (dlg.open) dlg.close();
@@ -360,7 +363,7 @@ async function addApp(a) {
   if (i === undefined) return full("inputs");
   busy(`Creating a cable for ${a.name}. Approve the Windows prompt if it appears…`);
   let cable;
-  try { cable = await invoke("create_cable", { name: a.name }); } catch (e) { return driverFail(e); }
+  try { cable = await invoke("create_cable", { name: a.name }); } catch (e) { return driverFail(e, () => addApp(a)); }
   try { await releaseStrip(at); }
   catch (e) { invoke("remove_cable", { instance: cable.instance }).catch(() => {}); return driverFail(e); }
   try { await invoke("set_app_device", { pid: a.pid, device: cable.playback }); }
@@ -393,7 +396,7 @@ async function addDesktop() {
     await releaseStrip(at);
     await invoke("set_default_playback", { device: c.playback });
     await change(() => putStrip(i, c.capture, { kind: "desktop", name: "Desktop audio" }), at === undefined);
-  } catch (e) { return driverFail(e); }
+  } catch (e) { return driverFail(e, addDesktop); }
   done("Desktop audio added. Everything your PC plays now comes in here.");
 }
 
@@ -405,7 +408,7 @@ async function addToApps() {
     const c = await ensureCable(MIC);
     await invoke("set_default_recording", { device: c.capture });
     await change(() => putBus(b, c.playback, { kind: "apps", name: "To apps" }));
-  } catch (e) { return driverFail(e); }
+  } catch (e) { return driverFail(e, addToApps); }
   done("Apps now hear this mix as your microphone (OpenPotato Mic).");
 }
 

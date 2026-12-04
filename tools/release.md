@@ -24,7 +24,7 @@ The key and its password are outside the repo, in `C:\coding\OpenPotato-private\
    ```
    Don't mark it as a pre-release or draft: `releases/latest` skips those, so nobody would be told.
 
-5. After publishing, run `gh workflow run pages.yml` (Pages only deploys from main). The Website
-   workflow copies the new setup exe, APK and
+5. Publishing starts "Refresh website downloads", which runs the Website workflow on main (Pages
+   only deploys from main; run `gh workflow run pages.yml` by hand if needed). It copies the new setup exe, APK and
    driver zip to openpotato.vyskatech.com/download/ (the site's buttons link there). Include the
    APK (`OpenPotato-Remote-X.Y.Z.apk`) and driver zip (`OpenPotato-driver-X.Y.Z.zip`) in the release.

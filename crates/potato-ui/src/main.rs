@@ -21,6 +21,7 @@ mod discover;
 mod firewall;
 #[cfg(windows)]
 mod media;
+mod pcs;
 mod remote;
 #[cfg(windows)]
 #[allow(non_snake_case)] // COM method names
@@ -572,7 +573,12 @@ fn remote_status_of(r: &Option<remote::Remote>) -> RemoteStatus {
 }
 
 #[tauri::command]
-fn remote_start(app: State<App>, port: u16, bind: Option<String>) -> Cmd<RemoteStatus> {
+fn remote_start(
+    app: State<App>,
+    port: u16,
+    bind: Option<String>,
+    token: Option<String>,
+) -> Cmd<RemoteStatus> {
     let ip = potato_io::bind_addr(bind.as_deref().unwrap_or("")).map_err(err)?;
     let mut r = app.remote.lock().map_err(err)?;
     *r = None; // free the old port first (a restart may reuse it)
@@ -581,6 +587,7 @@ fn remote_start(app: State<App>, port: u16, bind: Option<String>) -> Cmd<RemoteS
         port,
         app.published.clone(),
         app.events.clone(),
+        token.as_deref(),
     )?);
     Ok(remote_status_of(&r))
 }
@@ -710,6 +717,7 @@ fn main() {
             remote_stop,
             remote_status,
             publish_state,
+            pcs::pc_call,
             adapters,
             peers,
             set_discoverable,

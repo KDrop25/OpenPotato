@@ -871,6 +871,8 @@ async function exportConfig() {
 async function importConfig(f) {
   const text = await f.text();
   if (/\.xml$/i.test(f.name) || text.trimStart().startsWith("<")) {
+    if ($("#hotkeys").open) $("#hotkeys").close();
+    if (typeof openMigrate === "function") return openMigrate(f); // review before importing
     let r;
     try { r = await invoke("import_voicemeeter", { xml: text }); }
     catch (e) { toast(`${f.name}: ${e}`, { kind: "err" }); return; }

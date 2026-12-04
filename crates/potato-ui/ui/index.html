@@ -186,6 +186,8 @@
       <button class="btn" data-cfg="export"><svg class="i" aria-hidden="true"><use href="#i-down"/></svg><span>Export config</span></button>
       <button class="btn" id="copy-json"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy as JSON</span></button>
       <button class="btn" data-cfg="import" title="OpenPotato config (.json) or VoiceMeeter settings (.xml)"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg><span>Import config or VoiceMeeter file</span></button>
+      <button class="btn" data-migrate title="Import VoiceMeeter's settings with a review step"><svg class="i" aria-hidden="true"><use href="#i-wand"/></svg><span>Move from VoiceMeeter…</span></button>
+      <input type="file" id="vm-file" accept=".xml,text/xml" class="vh" tabindex="-1" aria-hidden="true">
       <input type="file" id="import-file" accept=".json,.xml,application/json,text/xml" class="vh" tabindex="-1" aria-hidden="true">
       <span class="spacer"></span>
       <button class="btn ghost" id="rerun-setup">Run first-time setup again</button>
@@ -292,5 +294,6 @@
 <script src="easy.js"></script>
 <script src="settings.js"></script>
 <script src="setup.js"></script>
+<script src="migrate.js"></script>
 </body>
 </html>

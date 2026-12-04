@@ -336,21 +336,49 @@ fn cable_name(endpoint: &str) -> String {
     dev.strip_prefix(PREFIX).unwrap_or("").to_string()
 }
 
+/// `OpenPotato.exe --cables`: the cables found, then every active endpoint and its device node.
+pub fn report() {
+    use std::io::Write;
+    com();
+    let Ok(en) = (unsafe {
+        CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+    }) else {
+        return;
+    };
+    for flow in [eRender, eCapture] {
+        let Ok(col) = (unsafe { en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) }) else {
+            continue;
+        };
+        for i in 0..unsafe { col.GetCount() }.unwrap_or(0) {
+            let Ok(d) = (unsafe { col.Item(i) }) else {
+                continue;
+            };
+            print!("endpoint {} -> ", name_of(&d).unwrap_or_default());
+            let _ = std::io::stdout().flush();
+            println!("{}", endpoint_devnode(&d).unwrap_or_default());
+        }
+    }
+    for c in list() {
+        println!(
+            "cable {:?}: {} | {} [{}]",
+            c.name, c.playback, c.capture, c.instance
+        );
+    }
+}
+
 /// Every OpenPotato cable present, with its endpoints.
 pub fn list() -> Vec<Cable> {
     let (outs, ins) = (endpoints(eRender), endpoints(eCapture));
     let mut v: Vec<Cable> = outs
         .iter()
-        .filter(|(_, node, _)| node.contains("root#media#"))
         .filter_map(|(play, node, _)| {
-            let (cap, ..) = ins.iter().find(|(_, n, _)| n == node)?;
-            // devnode text "...root#media#0008#{...}" -> instance "ROOT\MEDIA\0008"
-            let start = node.find("root#media#")?;
-            let id: String = node[start..]
-                .split('#')
-                .take(3)
-                .collect::<Vec<_>>()
-                .join("\\");
+            // The two sides sit on different topology filters of the same device
+            // ("...root#media#0008#{...}	opologyspeaker" / "...	opologymicarray1"),
+            // so pair them by device instance, not by the full node text.
+            let id = instance_of(node)?;
+            let (cap, ..) = ins
+                .iter()
+                .find(|(_, n, _)| instance_of(n).as_ref() == Some(&id))?;
             let name = cable_name(play);
             (!name.is_empty() || play.contains("OpenPotato")).then(|| Cable {
                 name: if name.is_empty() {
@@ -360,12 +388,20 @@ pub fn list() -> Vec<Cable> {
                 },
                 playback: play.clone(),
                 capture: cap.clone(),
-                instance: id.to_uppercase(),
+                instance: id,
             })
         })
         .collect();
     v.sort_by(|a, b| a.instance.cmp(&b.instance));
     v
+}
+
+/// Device instance of an endpoint's devnode text: `{2}.\?\root#media#0008#{...}\topologyspeaker`
+/// -> `ROOT\MEDIA\0008`. None for devices that aren't OpenPotato's root-enumerated cables.
+fn instance_of(node: &str) -> Option<String> {
+    let start = node.find("root#media#")?;
+    let id: Vec<&str> = node[start..].split('#').take(3).collect();
+    (id.len() == 3).then(|| id.join("\\").to_uppercase())
 }
 
 /// (Elevated) after creating `instance`, wait for its two endpoints (they are named from the
@@ -611,5 +647,15 @@ mod tests {
     #[test]
     fn lists_cables() {
         eprintln!("{:?}", list());
+    }
+
+    #[test]
+    fn instance_of_pairs_both_topology_filters() {
+        let play = r"{2}.\?\root#media#0007#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\topologyspeaker";
+        let cap =
+            r"{2}.\?\root#media#0007#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\topologymicarray1";
+        assert_eq!(instance_of(play).as_deref(), Some(r"ROOT\MEDIA\0007"));
+        assert_eq!(instance_of(play), instance_of(cap));
+        assert_eq!(instance_of(r"{2}.\?\hdaudio#func_01&ven_10ec"), None);
     }
 }

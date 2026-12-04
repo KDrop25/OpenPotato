@@ -11,15 +11,15 @@
 
 !macro NSIS_HOOK_POSTINSTALL
   ${If} $UpdateMode <> 1
-    IfFileExists "$INSTDIR\OpenPotato.exe" 0 +2
-      ExecWait '"$INSTDIR\OpenPotato.exe" --install-system'
+    IfFileExists "$INSTDIR\${MAINBINARYNAME}.exe" 0 +2
+      ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --install-system'
   ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
-    IfFileExists "$INSTDIR\OpenPotato.exe" 0 +2
-      ExecWait '"$INSTDIR\OpenPotato.exe" --uninstall-system'
+    IfFileExists "$INSTDIR\${MAINBINARYNAME}.exe" 0 +2
+      ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --uninstall-system'
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "OpenPotato"
   ${EndIf}
 !macroend

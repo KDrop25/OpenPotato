@@ -21,6 +21,8 @@ See `docs/DESIGN.md` for the architecture and its known limits.
 - Global keyboard shortcuts per input and output (off by default), optional takeover of the
   keyboard volume keys.
 - Phone remote: a page served on your network, paired by scanning a QR code (random token).
+- Control other PCs: paste another PC's Phone remote link under Settings, Other PCs (LAN or
+  Tailscale only) and control its levels, mutes and audio on/off from this PC.
 - Network audio over VBAN (spec revision 13): scan for streams sent to this PC and add them in
   one click; find other OpenPotato PCs on the network and connect to them; choose the network
   adapter; one-click Windows Firewall permission. See `docs/network.md`.

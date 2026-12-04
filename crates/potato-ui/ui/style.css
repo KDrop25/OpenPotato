@@ -631,3 +631,9 @@ body[data-mode="advanced"] #view-easy { display: none !important; }
   .set-nav button { width: auto; flex: none; }
   .set-nav small, .set-nav button[aria-selected="true"]::before { display: none; }
 }
+
+/* Other PCs (pcs.js) */
+.pc-ch { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(120px, 2fr) 72px auto; gap: var(--s2); align-items: center; font-size: var(--fs-sm); }
+.pc-ch label { overflow-wrap: anywhere; }
+.pc-ch input[type="range"] { width: 100%; accent-color: var(--accent); }
+.pc-ch output { text-align: right; }

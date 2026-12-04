@@ -53,6 +53,7 @@ const SET_TABS = [
   ["sound", "PC sound", "speaker", "Windows devices"],
   ["configs", "Configs", "folder", "Saved and imported setups"],
   ["shortcuts", "Shortcuts", "keys", "Keyboard control"],
+  ["pcs", "Other PCs", "apps", "Control OpenPotato elsewhere"], // pcs.js
   ["setup", "Setup", "wand", "Setup and reset"],
 ];
 let setTab = store.get("op.settab", "general");
@@ -132,6 +133,7 @@ function setPaneHTML() {
         <p class="hint">Puts back the speakers and microphone Windows used before OpenPotato.</p></div>`;
     case "configs": return configsHTML();
     case "shortcuts": return shortcutsHTML();
+    case "pcs": return pcsHTML();
     case "setup": return `<div class="set-card"><div class="row wrap"><span class="grow"><strong>First-time setup</strong><br><span class="hint">Walks through devices, cables, network and shortcuts.</span></span><button class="btn" data-setup>Run setup again</button></div></div>
       <div class="set-card"><div class="row wrap"><span class="grow"><strong>Coming from VoiceMeeter?</strong><br><span class="hint">Brings its devices, names, routing and streams over, with a review first.</span></span><button class="btn" data-migrate>${icon("wand")}<span>Move from VoiceMeeter…</span></button></div></div>
       <div class="set-card"><div class="row wrap"><span class="grow"><strong>Reset the current setup</strong><br><span class="hint">Clears devices, routes, effects and streams. Saved configs are kept.</span></span><button class="btn danger" data-reset>Reset to defaults</button></div></div>`;
@@ -385,8 +387,11 @@ function renderRemote() {
 async function setRemote(on) {
   remote.enabled = on;
   try {
-    if (on) remoteInfo = await invoke("remote_start", { port: remote.port, bind: preset?.bind_ip ?? "" });
-    else { await invoke("remote_stop"); remoteInfo = OFF; }
+    if (on) {
+      // Same code every time, so links saved on phones and other PCs keep working.
+      remoteInfo = await invoke("remote_start", { port: remote.port, bind: preset?.bind_ip ?? "", token: remote.token ?? null });
+      remote.token = new URL(remoteInfo.url).searchParams.get("t");
+    } else { await invoke("remote_stop"); remoteInfo = OFF; }
   } catch (e) {
     toast(`Phone remote: ${e}`, { kind: "err" });
     remote.enabled = false;
@@ -439,6 +444,10 @@ $("#rm-port").addEventListener("change", (e) => {
   if (remoteInfo.running) invoke("remote_stop").catch(() => {}).then(() => setRemote(true)); // restart on the new port
 });
 $("#rm-copy").addEventListener("click", () => copy(remoteInfo.url, "Link"));
+$("#rm-new").addEventListener("click", () => { // revoke: old links stop working
+  remote.token = null;
+  invoke("remote_stop").catch(() => {}).then(() => setRemote(true)).then(() => toast("New link made. Phones and PCs with the old link must add it again."));
+});
 
 // ---------- Open buttons (header and easy view) ----------
 document.addEventListener("click", (e) => {

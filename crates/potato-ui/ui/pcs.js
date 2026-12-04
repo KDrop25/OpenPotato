@@ -46,11 +46,11 @@ function pcFoundHTML() {
 function pcChHTML(kind, c) {
   const i = Number.isInteger(c?.i) && c.i >= 0 && c.i < 8 ? c.i : null;
   if (i === null) return "";
-  const db = Math.max(-60, Math.min(6, Number.isFinite(c.db) ? c.db : -60));
+  const db = Math.max(-60, Math.min(12, Number.isFinite(c.db) ? c.db : -60));
   const name = `${String(c.label ?? "").slice(0, 40)}${c.name && c.name !== c.label ? ` · ${String(c.name).slice(0, 60)}` : ""}`;
   const id = `pc-${kind}-${i}`, mute = c.mute === true;
   return `<div class="pc-ch"><label for="${id}">${esc(name)}</label>
-    <input type="range" id="${id}" min="-60" max="6" step="0.5" value="${db}" data-pckind="${kind}" data-i="${i}" aria-valuetext="${esc(pcDb(db))}">
+    <input type="range" id="${id}" min="-60" max="12" step="0.5" value="${db}" data-pckind="${kind}" data-i="${i}" aria-valuetext="${esc(pcDb(db))}">
     <output for="${id}" class="mono">${esc(pcDb(db))}</output>
     <button class="btn sm${mute ? " danger" : ""}" id="${id}-m" data-pcmute="${kind}" data-i="${i}" aria-pressed="${mute}" aria-label="Mute ${esc(name)}">${mute ? "Muted" : "Mute"}</button></div>`;
 }

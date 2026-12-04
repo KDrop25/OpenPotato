@@ -308,6 +308,20 @@ fn devnode_key(instance: &str) -> String {
     instance.replace('\\', "#").to_lowercase()
 }
 
+/// The cable name in an endpoint name: "Speakers (OpenPotato Spotify)" -> "Spotify". Windows
+/// numbers clashing names ("Speakers (2- OpenPotato Spotify)"), so the "2- " is skipped.
+fn cable_name(endpoint: &str) -> String {
+    let dev = endpoint
+        .rsplit_once('(')
+        .map(|(_, d)| d.trim_end_matches(')').trim())
+        .unwrap_or(endpoint);
+    let dev = match dev.split_once("- ") {
+        Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest,
+        _ => dev,
+    };
+    dev.strip_prefix(PREFIX).unwrap_or("").to_string()
+}
+
 /// Every OpenPotato cable present, with its endpoints.
 pub fn list() -> Vec<Cable> {
     let (outs, ins) = (endpoints(eRender), endpoints(eCapture));
@@ -323,13 +337,7 @@ pub fn list() -> Vec<Cable> {
                 .take(3)
                 .collect::<Vec<_>>()
                 .join("\\");
-            let name = play
-                .rsplit_once('(')
-                .map(|(_, d)| d.trim_end_matches(')').trim())
-                .unwrap_or(play)
-                .strip_prefix(PREFIX)
-                .unwrap_or("")
-                .to_string();
+            let name = cable_name(play);
             (!name.is_empty() || play.contains("OpenPotato")).then(|| Cable {
                 name: if name.is_empty() {
                     "Cable".into()
@@ -472,10 +480,37 @@ fn elevated(args: &[String]) -> Res<serde_json::Value> {
     }
 }
 
+/// Cables with these names, in order: an existing cable of the same name is reused (setup and
+/// imports run more than once); only the missing ones are created, with one admin prompt.
 pub fn create(names: &[String]) -> Res<Vec<Cable>> {
-    let mut args = vec!["create".to_string()];
-    args.extend(names.iter().cloned());
-    serde_json::from_value(elevated(&args)?).map_err(|e| e.to_string())
+    let mut have = list();
+    let key = |n: &str| friendly(n).to_lowercase();
+    let mut out: Vec<Option<Cable>> = names
+        .iter()
+        .map(|n| {
+            let i = have.iter().position(|c| key(&c.name) == key(n))?;
+            Some(have.swap_remove(i)) // each existing cable is handed out once
+        })
+        .collect();
+    let missing: Vec<String> = names
+        .iter()
+        .zip(&out)
+        .filter(|(_, c)| c.is_none())
+        .map(|(n, _)| n.clone())
+        .collect();
+    if !missing.is_empty() {
+        let mut args = vec!["create".to_string()];
+        args.extend(missing);
+        let made: Vec<Cable> =
+            serde_json::from_value(elevated(&args)?).map_err(|e| e.to_string())?;
+        let mut made = made.into_iter();
+        for slot in out.iter_mut().filter(|c| c.is_none()) {
+            *slot = made.next();
+        }
+    }
+    out.into_iter()
+        .map(|c| c.ok_or_else(|| "a cable was not created".to_string()))
+        .collect()
 }
 
 pub fn rename(instance: &str, name: &str) -> Res<Cable> {
@@ -517,6 +552,13 @@ mod tests {
         assert_eq!(system(&[c("Mic")], "Mic").unwrap().name, "Mic");
         assert!(system(&[c("Spotify")], "Desktop").is_none());
         assert_eq!(devnode_key(r"ROOT\MEDIA\0008"), "root#media#0008");
+        assert_eq!(cable_name("Speakers (OpenPotato Spotify)"), "Spotify");
+        assert_eq!(cable_name("Speakers (2- OpenPotato Spotify)"), "Spotify");
+        assert_eq!(
+            cable_name("Microphone Array (OpenPotato OpenPotato Desktop)"),
+            "OpenPotato Desktop"
+        );
+        assert_eq!(cable_name("Speakers (Realtek(R) Audio)"), "");
         assert!(remove_device(r"USB\VID_1234\5").is_err()); // never touches other devices
     }
 

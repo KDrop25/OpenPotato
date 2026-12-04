@@ -138,19 +138,32 @@ fn dir(flow: EDataFlow) -> &'static str {
 /// Make the endpoint named `device` the default for all roles, remembering the old defaults
 /// (only the first time, so repeated changes still restore to the user's own choice).
 pub fn set_default(flow: EDataFlow, device: &str) -> Res<()> {
-    let id = endpoints(flow)?
-        .into_iter()
+    let all = endpoints(flow)?;
+    let id = all
+        .iter()
         .find(|(_, n)| n == device)
-        .map(|(id, _)| id)
+        .map(|(id, _)| id.clone())
         .ok_or_else(|| format!("no sound device named {device:?}"))?;
     let mut s = load();
     if !s.contains_key(dir(flow)) {
+        // Only the user's own devices: Windows may already have moved a role onto a new
+        // OpenPotato cable, and "restoring" to that would be pointless.
+        let theirs = |id: &String| {
+            all.iter()
+                .any(|(i, n)| i == id && !n.contains("OpenPotato"))
+        };
         let before: BTreeMap<String, String> = ROLES
             .iter()
-            .filter_map(|(r, name)| default_id(flow, *r).map(|id| (name.to_string(), id)))
+            .filter_map(|(r, name)| {
+                default_id(flow, *r)
+                    .filter(theirs)
+                    .map(|id| (name.to_string(), id))
+            })
             .collect();
-        s.insert(dir(flow).into(), before);
-        save(&s)?;
+        if !before.is_empty() {
+            s.insert(dir(flow).into(), before);
+            save(&s)?;
+        }
     }
     set_all_roles(&id)
 }

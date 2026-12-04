@@ -5,6 +5,21 @@ solo/mute/gain, meters, presets, and VBAN audio. Written in Rust with a Tauri UI
 
 See `docs/DESIGN.md` for the architecture and its known limits.
 
+## Download
+
+- **Windows 10/11 (64-bit):** [OpenPotato-setup.exe](https://github.com/KDrop25/OpenPotato/releases/latest/download/OpenPotato-setup.exe)
+  (per-user install, no admin rights). The app updates itself: it tells you when a new release
+  is out and installs it in one click.
+- **Phone remote for Android:** `OpenPotato-Remote-*.apk` on the [releases page](https://github.com/KDrop25/OpenPotato/releases/latest).
+  Scan the QR code shown under Phone remote; it remembers several PCs.
+- **Virtual cable driver (optional, test-signed beta):** `OpenPotato-driver-*.zip` on the
+  releases page. Needed only for per-app cables, Desktop audio and the OpenPotato Mic. It
+  requires Windows test-signing mode (Secure Boot off): don't use it on PCs that run games with
+  kernel anti-cheat. Everything else works without it. Steps are in the zip's README.
+
+OpenPotato is an independent project, not affiliated with VB-Audio. VoiceMeeter is a trademark
+of its owner.
+
 ## Features
 
 - **Easy mode** (default): inputs on the left, outputs on the right. Add a microphone, an
@@ -31,6 +46,9 @@ See `docs/DESIGN.md` for the architecture and its known limits.
 - Config export and import (setup, saved presets and settings in one JSON file). Import also
   reads VoiceMeeter Standard / Banana / Potato settings files (Menu > Save Settings): devices,
   labels, gains, routes, comp/gate, panels and VBAN streams; anything else is listed after import.
+- Configs: save, switch, rename, duplicate, export; Move from VoiceMeeter wizard with a review
+  step. System tray, start at sign-in, automatic updates. Android phone remote app
+  (`remote-android/`).
 - Presets as JSON; older presets keep loading as features are added. First-run setup wizard,
   dark and light themes, keyboard shortcuts in the app (press `?`).
 

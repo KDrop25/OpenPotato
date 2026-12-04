@@ -23,3 +23,7 @@ The key and its password are outside the repo, in `C:\coding\OpenPotato-private\
    gh release create vX.Y.Z OpenPotato_X.Y.Z_x64-setup.exe OpenPotato-setup.exe latest.json --title "OpenPotato X.Y.Z" --notes "What changed"
    ```
    Don't mark it as a pre-release or draft: `releases/latest` skips those, so nobody would be told.
+
+5. Publishing the release re-runs the Website workflow, which copies the new setup exe, APK and
+   driver zip to openpotato.vyskatech.com/download/ (the site's buttons link there). Include the
+   APK (`OpenPotato-Remote-X.Y.Z.apk`) and driver zip (`OpenPotato-driver-X.Y.Z.zip`) in the release.

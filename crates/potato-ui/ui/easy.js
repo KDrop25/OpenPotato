@@ -83,7 +83,7 @@ async function change(fn, link = true) {
   const s = usedStrips(), b = usedBuses();
   fn();
   if (link) linkNew(s, b);
-  renderAll();
+  morph(renderAll); // motion.js: cards slide in and out
   await pushGraph();
   await restartIfRunning();
 }
@@ -120,7 +120,7 @@ function cardHTML(kind, i) {
   const name = s ? stripName(i) : busName(i);
   const ic = (s ? IN_KIND[stripKind(i)] : OUT_KIND[busKind(i)])[0];
   const id = `ec-${kind}-${i}`;
-  return `<article class="ec${tagColor(kind, i) ? " tagged" : ""}" aria-labelledby="${id}-n"${tagStyle(kind, i)}>
+  return `<article class="ec${tagColor(kind, i) ? " tagged" : ""}" data-ch="${kind}-${i}"${s ? ` data-solo="${o.solo}"` : ""}${offDev(kind, i) ? " data-off" : ""} aria-labelledby="${id}-n"${tagStyle(kind, i)}>
     <div class="ec-head">
       <span class="ec-ico" aria-hidden="true">${icon(ic)}</span>
       <div class="ec-t"><h4 id="${id}-n" title="${esc(name)}">${esc(name)}</h4><small>${esc(s ? stripSub(i) : busSub(i))}</small></div>
@@ -131,10 +131,10 @@ function cardHTML(kind, i) {
     <div class="ec-vol">
       <label class="vh" for="${id}-g">${esc(name)} volume</label>
       <input type="range" id="${id}-g" min="${FMIN}" max="${FMAX}" step="5" value="${toFader(o.gain)}" data-gain="${kind}-${i}" aria-valuetext="${dbText(o.gain)} dB" title="Volume (double-click for 0 dB)">
-      <output data-db="${kind}-${i}">${dbText(o.gain)} dB</output>
+      <output class="${boost(o.gain)}" data-db="${kind}-${i}">${dbText(o.gain)} dB</output>
       <button class="tog mute" id="${id}-mu" data-mute="${kind}-${i}" aria-pressed="${o.mute}" aria-label="Mute ${esc(name)}">Mute</button>
     </div>
-    <div class="hmeter" aria-hidden="true"><i class="cover" data-lvl="${s ? i : 8 + i}"></i></div>
+    <div class="hmeter" aria-hidden="true"><i class="cover" data-lvl="${s ? i : 8 + i}"></i><i class="hold" data-hold="${s ? i : 8 + i}"></i></div>
   </article>`;
 }
 
@@ -165,6 +165,7 @@ function syncPower() {
 function drawEasyMeters() {
   if (mode !== "easy") return;
   for (const c of $$("#view-easy [data-lvl]")) c.style.transform = `scaleX(${1 - shown[+c.dataset.lvl]})`;
+  for (const h of $$("#view-easy [data-hold]")) drawHold(h, held[+h.dataset.hold], true);
 }
 
 // ---------- Card menu ----------
@@ -579,7 +580,7 @@ async function easyPoll() {
 }
 
 // ---------- Events ----------
-$("#mode").addEventListener("click", () => setMode(mode === "easy" ? "advanced" : "easy"));
+$("#mode").addEventListener("click", () => morph(() => setMode(mode === "easy" ? "advanced" : "easy")));
 $("#e-power").addEventListener("click", toggleEngine);
 $("#e-add-in").addEventListener("click", () => addInputDlg());
 $("#e-add-out").addEventListener("click", () => addOutputDlg());

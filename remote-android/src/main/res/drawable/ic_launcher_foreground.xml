@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The three faders from crates/potato-ui/icons/icon.png, traced in its 512 px space and
+     scaled into the adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.15"
+        android:scaleY="0.15"
+        android:translateX="15.6"
+        android:translateY="15.6">
+        <path
+            android:fillColor="#dcf0ed"
+            android:pathData="M149,100h14v312h-14zM249,100h14v312h-14zM349,100h14v312h-14z" />
+        <path
+            android:fillColor="#ffffff"
+            android:pathData="M121,277h70v33h-70zM221,193h70v33h-70zM321,246h70v33h-70z" />
+    </group>
+</vector>

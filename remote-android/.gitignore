@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+local.properties
+captures/
+# Signing secrets live in ../../OpenPotato-private; never commit keys or their passwords.
+*.jks
+*.keystore
+signing.properties
+remote-release.properties

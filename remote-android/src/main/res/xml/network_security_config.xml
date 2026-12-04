@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The PC serves the remote over plain HTTP on the LAN. Cleartext cannot be scoped to IP
+     ranges here, so it is allowed app-wide; RemoteUrl.kt only accepts private/LAN hosts and the
+     WebView sends other hosts to the browser. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

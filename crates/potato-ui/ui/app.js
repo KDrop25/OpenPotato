@@ -52,6 +52,14 @@ function opts(list, selected, none) {
     list.map((n) => `<option value="${esc(n)}"${n === selected ? " selected" : ""}>${esc(n)}</option>`).join("");
 }
 
+// Everything outside an open modal dialog is inert, so toast buttons (Undo) live in the top one.
+function homeToasts() {
+  const box = $("#toasts"), host = [...document.querySelectorAll("dialog[open]")].pop() ?? document.body;
+  if (box.parentElement !== host) { const on = box.matches(":popover-open"); host.append(box); if (on) box.showPopover(); }
+  return box;
+}
+document.addEventListener("close", () => setTimeout(homeToasts), true);
+
 function toast(msg, { kind = "", action, onAction, ms = 5000 } = {}) {
   const t = document.createElement("div");
   t.className = `toast ${kind}`;
@@ -59,7 +67,7 @@ function toast(msg, { kind = "", action, onAction, ms = 5000 } = {}) {
   t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button class="btn sm">${esc(action)}</button>` : ""}`;
   const done = () => t.remove();
   if (action) $("button", t).addEventListener("click", () => { onAction(); done(); });
-  const box = $("#toasts");
+  const box = homeToasts();
   box.append(t);
   box.hidePopover(); // re-show to stay above any modal dialog (top layer: last shown is on top)
   box.showPopover();
@@ -386,9 +394,13 @@ async function loadPreset(p, what) {
   return true;
 }
 
-function savePreset(name) {
+// The config (saved preset) the current setup came from; null = not saved.
+const activeConfig = () => { const n = store.get("op.active", null); return n && n in store.get("op.presets", {}) ? n : null; };
+function setActiveConfig(n) { store.set("op.active", n); }
+
+function savePreset(name, source) {
   const saved = store.get("op.presets", {});
-  saved[name] = { at: Date.now(), preset: structuredClone(preset) };
+  saved[name] = { at: Date.now(), preset: structuredClone(preset), source: source ?? saved[name]?.source ?? "saved" };
   store.set("op.presets", saved);
   renderPresets();
 }
@@ -765,7 +777,7 @@ document.addEventListener("click", async (e) => {
     drawHeard($("#heard")._list);
   } else if (d.load) {
     const p = store.get("op.presets", {})[d.load];
-    if (p) loadPreset(p.preset, `Loaded "${d.load}"`);
+    if (p) loadPreset(p.preset, `Loaded "${d.load}"`).then((ok) => ok && setActiveConfig(d.load));
   } else if (d.overwrite) {
     savePreset(d.overwrite);
     toast(`Updated "${d.overwrite}" with the current setup`);
@@ -850,19 +862,21 @@ $("#save-form").addEventListener("submit", (e) => {
   if (!name) return;
   const exists = name in store.get("op.presets", {});
   savePreset(name);
+  setActiveConfig(name);
   $("#save-name").value = "";
   toast(exists ? `Updated "${name}"` : `Saved "${name}"`);
 });
 
 // Config file: the current setup, saved presets and app settings in one JSON file.
-async function exportConfig() {
+// Default: everything (current setup, all configs, settings); or one config.
+async function exportConfig(one, presets, name = "openpotato-config.json") {
   const cfg = {
     app: "OpenPotato", kind: "config", version: 1, saved: new Date().toISOString(),
-    preset, presets: store.get("op.presets", {}),
+    preset: one ?? preset, presets: presets ?? store.get("op.presets", {}),
     settings: { mode: store.get("op.mode", "easy"), hotkeys: store.get("op.hotkeys", {}), discoverable: store.get("op.net.discoverable", true) },
   };
   try {
-    const path = await invoke("save_file", { name: "openpotato-config.json", text: JSON.stringify(cfg, null, 2) });
+    const path = await invoke("save_file", { name, text: JSON.stringify(cfg, null, 2) });
     if (path) toast(`Config saved to ${path}`);
   } catch (e) { toast(`Could not save the config: ${e}`, { kind: "err" }); }
 }
@@ -883,13 +897,19 @@ async function importConfig(f) {
   }
   let c;
   try { c = JSON.parse(text); } catch { toast(`${f.name} is not an OpenPotato config or VoiceMeeter file.`, { kind: "err" }); return; }
-  if (c?.app !== "OpenPotato" || !c.preset) return loadPreset(c, `Imported ${f.name}`);
+  const base = f.name.replace(/\.json$/i, "");
+  // Imported setups are kept as configs, so they show up in Settings › Configs.
+  const keep = (name) => { savePreset(name, "file"); setActiveConfig(name); renderPresets(); };
+  if (c?.app !== "OpenPotato" || !c.preset) { if (await loadPreset(c, `Imported ${f.name}`)) keep(base); return; }
   if (!(await loadPreset(c.preset, `Imported ${f.name}`))) return;
+  let usedName = base;
   if (c.presets && typeof c.presets === "object") {
-    const valid = Object.entries(c.presets).filter(([, v]) => v && typeof v.preset === "object" && v.preset);
+    const valid = Object.entries(c.presets).filter(([, v]) => v && typeof v.preset === "object" && v.preset)
+      .map(([n, v]) => [n, { ...v, source: v.source ?? "file" }]);
     store.set("op.presets", { ...store.get("op.presets", {}), ...Object.fromEntries(valid) }); // same names are replaced
-    renderPresets();
+    if (valid.length === 1) usedName = valid[0][0]; // a single exported config: use its own name
   }
+  if (store.get("op.presets", {})[usedName]) { setActiveConfig(usedName); renderPresets(); } else keep(usedName);
   const st = c.settings ?? {};
   if (typeof st.discoverable === "boolean") store.set("op.net.discoverable", st.discoverable); // used on next start
   if (st.hotkeys && typeof st.hotkeys === "object") { hk = { ...hk, ...st.hotkeys }; applyHotkeys(); }
@@ -913,6 +933,7 @@ $("#reset").addEventListener("click", async () => {
   if (!(await confirmDialog("Reset to defaults?", "This clears every device choice, route, effect and network stream in the current setup. Saved presets are kept.", "Reset"))) return;
   const before = structuredClone(preset);
   await loadPreset({}, "Setup reset to defaults");
+  setActiveConfig(null);
   toast("Changed your mind?", { action: "Undo reset", onAction: () => loadPreset(before, "Previous setup restored"), ms: 8000 });
 });
 $("#rerun-setup").addEventListener("click", () => openSetup());

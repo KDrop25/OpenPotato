@@ -47,20 +47,61 @@ function accelIssue(accel, k) {
 }
 
 // ---------- Shortcut dialog ----------
-function hotkeysHTML() {
+const SET_TABS = [
+  ["general", "General", "gear", "Window and start-up"],
+  ["audio", "Audio", "sliders", "Quality and engine"],
+  ["sound", "PC sound", "speaker", "Windows devices"],
+  ["configs", "Configs", "folder", "Saved and imported setups"],
+  ["shortcuts", "Shortcuts", "keys", "Keyboard control"],
+  ["setup", "Setup", "wand", "Setup and reset"],
+];
+let setTab = store.get("op.settab", "general");
+if (!SET_TABS.some(([k]) => k === setTab)) setTab = "general";
+let cfgRen = null; // name of the config being renamed
+
+const SOURCE = { voicemeeter: "From VoiceMeeter", file: "Imported file", saved: "Saved here" };
+function configsHTML() {
+  const saved = store.get("op.presets", {}), active = activeConfig();
+  const names = Object.keys(saved).sort((a, b) => (b === active) - (a === active) || saved[b].at - saved[a].at);
+  const row = (n) => {
+    const c = saved[n], p = c.preset ?? {};
+    const devs = [...(p.inputs ?? []), ...(p.outputs ?? [])].filter(Boolean).length;
+    const nets = (p.vban_in?.length ?? 0) + (p.vban_out?.length ?? 0);
+    const on = n === active;
+    const title = cfgRen === n
+      ? `<form class="cfg-ren" data-cfgrenform="${esc(n)}"><label class="vh" for="cfg-ren">New name</label><input class="input sm" id="cfg-ren" maxlength="60" value="${esc(n)}" required><button class="btn sm primary">Rename</button><button type="button" class="btn sm ghost" data-cfgact="cancel">Cancel</button></form>`
+      : `<strong>${esc(n)}</strong>${on ? `<span class="badge ok">In use</span>` : ""}<span class="badge">${esc(SOURCE[c.source] ?? SOURCE.saved)}</span>`;
+    return `<li class="cfg${on ? " on" : ""}"><div class="cfg-main"><div class="cfg-title">${title}</div>
+      <small class="muted">${devs} device${devs === 1 ? "" : "s"} · ${nets} network stream${nets === 1 ? "" : "s"} · ${esc(new Date(c.at).toLocaleString())}</small></div>
+      <div class="cfg-acts">${on ? `<button class="btn sm" data-cfgact="update" data-n="${esc(n)}" title="Save the current setup into this config">Save changes</button>` : `<button class="btn sm primary" data-cfgact="use" data-n="${esc(n)}">Use</button>`}
+        <button class="icon-btn sm" data-cfgact="rename" data-n="${esc(n)}" aria-label="Rename ${esc(n)}" title="Rename">${icon("edit")}</button>
+        <button class="icon-btn sm" data-cfgact="dup" data-n="${esc(n)}" aria-label="Duplicate ${esc(n)}" title="Duplicate">${icon("copy")}</button>
+        <button class="icon-btn sm" data-cfgact="export" data-n="${esc(n)}" aria-label="Export ${esc(n)} to a file" title="Export to a file">${icon("down")}</button>
+        <button class="icon-btn sm" data-cfgact="delete" data-n="${esc(n)}" aria-label="Delete ${esc(n)}" title="Delete">${icon("trash")}</button></div></li>`;
+  };
+  return `<p class="hint">A config is a whole setup: devices, routing, levels, effects and network streams. Switch between them here; imports from VoiceMeeter and config files land here too.</p>
+    <div class="set-card"><div class="row wrap"><span>${active ? `Using <strong>${esc(active)}</strong>` : "The current setup isn't saved as a config yet."}</span></div>
+      <form class="row wrap" id="cfg-new"><label class="vh" for="cfg-name">Config name</label><input class="input" id="cfg-name" maxlength="60" placeholder="Name, e.g. Streaming" required><button class="btn primary">${icon("plus")}<span>Save current setup as a config</span></button></form></div>
+    ${names.length ? `<ul class="cfg-list">${names.map(row).join("")}</ul>` : `<div class="empty"><strong>No configs yet</strong><span>Save one for streaming and another for calls, or bring your VoiceMeeter setup over.</span></div>`}
+    <div class="row wrap"><button class="btn" data-migrate>${icon("wand")}<span>Move from VoiceMeeter…</span></button>
+      <button class="btn" data-cfg="import">${icon("up")}<span>Import a file…</span></button>
+      <button class="btn" data-cfg="export">${icon("down")}<span>Export everything</span></button></div>
+    <p class="hint">Import reads OpenPotato configs (.json) and VoiceMeeter settings (.xml). Export everything saves all configs and shortcuts in one file for another PC.</p>`;
+}
+
+function shortcutsHTML() {
   const err = (key) => (hkErr[key] ? `<span class="err" role="alert">${esc(hkErr[key])}</span>` : "");
   const fail = (a) => (a && hkFailed.has(a) ? `<span class="err" role="alert">Couldn't use ${esc(prettyAccel(a))}: ${esc(hkFailed.get(a))}</span>` : "");
   const volFail = hk.volKeys ? Object.keys(VOL_KEYS).map(fail).join("") : "";
-  return `<h3>Keyboard shortcuts</h3>
-    <label class="switch"><span>Global keyboard shortcuts</span><input type="checkbox" role="switch" id="hk-on"${hk.enabled ? " checked" : ""}></label>
-    <p class="muted">They work even while OpenPotato is in the background.${hk.enabled ? "" : " Turn this on to use the shortcuts below."}</p>
-    <div class="hk-sec">
+  return `<div class="set-card"><label class="switch"><span>Global keyboard shortcuts</span><input type="checkbox" role="switch" id="hk-on"${hk.enabled ? " checked" : ""}></label>
+    <p class="hint">They work even while OpenPotato is in the background.${hk.enabled ? "" : " Turn this on to use the shortcuts below."}</p></div>
+    <div class="set-card">
       <label class="switch"><span>Use keyboard volume keys for OpenPotato</span><input type="checkbox" role="switch" id="hk-vol"${hk.volKeys ? " checked" : ""}></label>
       <div class="field"><label for="hk-vt">Volume keys control</label><select class="input" id="hk-vt">${targetOpts(hk.volTarget, false)}</select></div>
       <p class="hint">While this is on, the volume keys change OpenPotato instead of the Windows volume.</p>
       ${err("vol")}${volFail}
     </div>
-    <h3>Your shortcuts</h3>
+    <h4>Your shortcuts</h4>
     ${hk.binds.length ? `<div class="hk-list">${hk.binds.map((b, k) => `<div class="hk-row">
       <div class="field"><label for="hk-t${k}">Control</label><select class="input" id="hk-t${k}" data-hkt="${k}">${targetOpts(b.target, true)}</select></div>
       <div class="field"><label for="hk-a${k}">Action</label><select class="input" id="hk-a${k}" data-hka="${k}">${actionsFor(b.target).map((a) => `<option value="${a}"${a === b.action ? " selected" : ""}>${ACTIONS[a]}</option>`).join("")}</select></div>
@@ -69,25 +110,39 @@ function hotkeysHTML() {
       ${err(`bind-${k}`)}${fail(b.accel)}
     </div>`).join("")}</div>`
       : `<div class="empty"><strong>No shortcuts yet</strong><span>For example: Ctrl + Alt + M to mute your microphone from any app.</span></div>`}
-    <div class="row"><button class="btn" id="hk-add">${icon("plus")}<span>Add shortcut</span></button></div>
-    <h3 class="set-h">Audio quality</h3>
-    <div class="row wrap"><label for="set-rate">Mixing rate</label>
-      <select id="set-rate" class="input">${RATES.map(([v, t]) => `<option value="${v}"${(preset.sample_rate ?? 0) === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>
-    <p class="hint">OpenPotato mixes and sends network audio at this rate. Each device keeps the highest rate Windows runs it at (Sound settings, device, Advanced) and is converted, so any choice works with any device.</p>
-    <h3 class="set-h">Window</h3>
-    <label class="switch"><span>Keep running in the tray when I close the window</span><input type="checkbox" role="switch" id="set-tray"${store.get("op.tray", true) ? " checked" : ""}></label>
-    <p class="hint">Audio keeps playing; click the OpenPotato icon near the clock to open it again, or right-click it to quit.</p>
-    <h3 class="set-h">PC sound</h3>
-    ${pcSound.auto === null ? "" : `<label class="switch"><span>Start OpenPotato when I sign in</span><input type="checkbox" role="switch" id="set-auto"${pcSound.auto ? " checked" : ""}></label>
-    <p class="hint">While OpenPotato is your PC's sound device, PC sound only plays while it runs.</p>`}
-    ${pcSound.st ? `<p class="muted">Windows plays through <strong>${esc(pcSound.st.playback ?? "unknown")}</strong> and records from <strong>${esc(pcSound.st.recording ?? "unknown")}</strong>.</p>` : ""}
-    <div class="row wrap"><button class="btn" id="set-restore"${pcSound.st && !pcSound.st.saved_playback && !pcSound.st.saved_recording ? " disabled" : ""}>Restore my previous sound devices</button>
-      <span class="muted">Puts back the speakers and microphone Windows used before OpenPotato.</span></div>
-    <h3 class="set-h">Setup</h3>
-    <div class="row"><button class="btn" data-setup>Run setup again</button><span class="muted">Walks through devices, cables, network and shortcuts.</span></div>
-    <h3 class="set-h">Config file</h3>
-    <div class="row wrap"><button class="btn" data-cfg="export">Export config</button><button class="btn" data-cfg="import">Import config</button><button class="btn" data-migrate>Move from VoiceMeeter…</button>
-      <span class="muted">Moves your setup, saved presets and shortcuts to another PC. Import also reads VoiceMeeter settings files (.xml).</span></div>`;
+    <div class="row"><button class="btn" id="hk-add">${icon("plus")}<span>Add shortcut</span></button></div>`;
+}
+
+function setPaneHTML() {
+  switch (setTab) {
+    case "general": return `<div class="set-card">
+        <label class="switch"><span>Keep running in the tray when I close the window</span><input type="checkbox" role="switch" id="set-tray"${store.get("op.tray", true) ? " checked" : ""}></label>
+        <p class="hint">Audio keeps playing. Click the OpenPotato icon near the clock to open it again, or right-click it to quit.</p></div>
+      ${pcSound.auto === null ? "" : `<div class="set-card"><label class="switch"><span>Start OpenPotato when I sign in</span><input type="checkbox" role="switch" id="set-auto"${pcSound.auto ? " checked" : ""}></label>
+        <p class="hint">Starts quietly in the tray. While OpenPotato is your PC's sound device, PC sound only plays while it runs.</p></div>`}`;
+    case "audio": return `<div class="set-card"><div class="field"><label for="set-rate">Mixing rate</label>
+        <select id="set-rate" class="input">${RATES.map(([v, t]) => `<option value="${v}"${(preset.sample_rate ?? 0) === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>
+        <p class="hint">OpenPotato mixes and sends network audio at this rate. Each device keeps the highest rate Windows runs it at (Sound settings, device, Advanced) and is converted, so any choice works with any device.</p></div>
+      <div class="set-card"><div class="row wrap"><span class="grow"><strong>Audio engine</strong><br><span class="hint">${running ? "Running." : "Off."} Restarting finds new or reconnected devices and reopens everything.</span></span>
+        <button class="btn" data-restart>${icon("restart")}<span>Restart audio engine</span></button></div></div>`;
+    case "sound": return `<div class="set-card">
+        ${pcSound.st ? `<p>Windows plays through <strong>${esc(pcSound.st.playback ?? "unknown")}</strong> and records from <strong>${esc(pcSound.st.recording ?? "unknown")}</strong>.</p>` : `<p class="muted">Checking Windows sound devices…</p>`}
+        <div class="row wrap"><button class="btn" id="set-restore"${pcSound.st && !pcSound.st.saved_playback && !pcSound.st.saved_recording ? " disabled" : ""}>Restore my previous sound devices</button></div>
+        <p class="hint">Puts back the speakers and microphone Windows used before OpenPotato.</p></div>`;
+    case "configs": return configsHTML();
+    case "shortcuts": return shortcutsHTML();
+    case "setup": return `<div class="set-card"><div class="row wrap"><span class="grow"><strong>First-time setup</strong><br><span class="hint">Walks through devices, cables, network and shortcuts.</span></span><button class="btn" data-setup>Run setup again</button></div></div>
+      <div class="set-card"><div class="row wrap"><span class="grow"><strong>Coming from VoiceMeeter?</strong><br><span class="hint">Brings its devices, names, routing and streams over, with a review first.</span></span><button class="btn" data-migrate>${icon("wand")}<span>Move from VoiceMeeter…</span></button></div></div>
+      <div class="set-card"><div class="row wrap"><span class="grow"><strong>Reset the current setup</strong><br><span class="hint">Clears devices, routes, effects and streams. Saved configs are kept.</span></span><button class="btn danger" data-reset>Reset to defaults</button></div></div>`;
+  }
+  return "";
+}
+
+function hotkeysHTML() {
+  const [, title, , sub] = SET_TABS.find(([k]) => k === setTab);
+  return `<div class="set-wrap"><nav class="set-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+    ${SET_TABS.map(([k, t, ic, d]) => `<button role="tab" id="set-tab-${k}" data-settab="${k}" aria-selected="${k === setTab}" aria-controls="set-pane" tabindex="${k === setTab ? 0 : -1}">${icon(ic)}<span><span>${t}</span><small>${d}</small></span></button>`).join("")}
+  </nav><section class="set-pane" id="set-pane" role="tabpanel" aria-labelledby="set-tab-${setTab}"><header><h3>${title}</h3><p class="muted">${sub}</p></header>${setPaneHTML()}</section></div>`;
 }
 
 // Autostart and Windows default devices; read fresh each time Settings opens.
@@ -150,9 +205,75 @@ hkBody.addEventListener("change", (e) => {
   applyHotkeys();
 });
 
+function goSetTab(k, focus) {
+  setTab = k; cfgRen = null;
+  store.set("op.settab", k);
+  renderHotkeys();
+  if (focus) $(`#set-tab-${k}`)?.focus();
+}
+hkBody.addEventListener("keydown", (e) => {
+  const t = e.target.closest("[data-settab]");
+  if (!t) return;
+  const ks = SET_TABS.map(([k]) => k), n = ks.indexOf(t.dataset.settab);
+  const to = { ArrowDown: n + 1, ArrowUp: n - 1, Home: 0, End: ks.length - 1 }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  goSetTab(ks[(to + ks.length) % ks.length], true);
+});
+hkBody.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  if (f.id === "cfg-new") {
+    const name = $("#cfg-name").value.trim();
+    if (!name) return;
+    const exists = name in store.get("op.presets", {});
+    savePreset(name);
+    setActiveConfig(name);
+    toast(exists ? `Updated "${name}"` : `Saved "${name}"`);
+  } else if (f.dataset.cfgrenform) {
+    const from = f.dataset.cfgrenform, to = $("#cfg-ren").value.trim();
+    const saved = store.get("op.presets", {}), wasActive = store.get("op.active", null) === from;
+    if (to && to !== from) {
+      if (to in saved) { toast(`There is already a config called "${to}".`, { kind: "err" }); return; }
+      saved[to] = saved[from]; delete saved[from];
+      store.set("op.presets", saved);
+      if (wasActive) setActiveConfig(to);
+    }
+    cfgRen = null;
+  } else return;
+  renderPresets();
+  renderHotkeys();
+});
+async function configAction(act, n) {
+  const saved = store.get("op.presets", {}), c = saved[n];
+  if (act === "cancel") { cfgRen = null; return renderHotkeys(); }
+  if (!c) return;
+  if (act === "use") { if (await loadPreset(c.preset, `Now using "${n}"`)) setActiveConfig(n); }
+  else if (act === "update") { saved[n] = { ...c, at: Date.now(), preset: structuredClone(preset) }; store.set("op.presets", saved); toast(`Saved the current setup into "${n}"`); }
+  else if (act === "rename") { cfgRen = n; renderHotkeys(); return $("#cfg-ren")?.select(); }
+  else if (act === "dup") {
+    let k = 2; while (`${n} (${k})` in saved) k++;
+    saved[`${n} (${k})`] = { ...structuredClone(c), at: Date.now(), source: "saved" };
+    store.set("op.presets", saved);
+    toast(`Made a copy: "${n} (${k})"`);
+  } else if (act === "export") return exportConfig(c.preset, { [n]: c }, `${n.replace(/[\\/:*?"<>|]+/g, " ").trim() || "config"}.json`);
+  else if (act === "delete") {
+    const was = activeConfig() === n;
+    delete saved[n];
+    store.set("op.presets", saved);
+    if (was) setActiveConfig(null);
+    toast(`Deleted "${n}"`, { action: "Undo", onAction: () => { const s2 = store.get("op.presets", {}); s2[n] = c; store.set("op.presets", s2); if (was) setActiveConfig(n); renderPresets(); renderHotkeys(); } });
+  }
+  renderPresets();
+  renderHotkeys();
+}
+
 hkBody.addEventListener("click", async (e) => {
   const t = e.target.closest("button");
   if (!t) return;
+  if (t.dataset.settab) return goSetTab(t.dataset.settab);
+  if (t.dataset.cfgact) return configAction(t.dataset.cfgact, t.dataset.n);
+  if (t.dataset.reset !== undefined) return $("#reset").click();
   if (t.id === "hk-add") {
     hk.binds.push({ target: "strip-0", action: "mute", accel: "" });
     recording = hk.binds.length - 1;

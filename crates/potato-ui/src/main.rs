@@ -646,6 +646,11 @@ fn main() {
             Some("--cable") => std::process::exit(cables::cli(&args[1..])),
             Some("--restore-defaults") => std::process::exit(defaults::restore_all()),
             Some("--defaults") => std::process::exit(defaults::report()),
+            Some("--cables") => {
+                // Read-only: OpenPotato cables and every endpoint with its device node.
+                cables::report();
+                std::process::exit(0);
+            }
             Some("--apps") => {
                 // Read-only: each app with sound and the device Windows sends it to.
                 for a in winaudio::apps().unwrap_or_default() {

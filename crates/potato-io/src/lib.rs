@@ -228,9 +228,42 @@ pub fn list_devices() -> Res<DeviceList> {
     Ok(DeviceList { inputs, outputs })
 }
 
-fn find(mut devs: impl Iterator<Item = cpal::Device>, name: &str) -> Res<cpal::Device> {
-    devs.find(|d| dev_name(d).as_deref() == Some(name))
-        .ok_or_else(|| format!("no such device: {name}").into())
+/// "Speakers (2- OpenPotato Desktop)" -> "Speakers (OpenPotato Desktop)": Windows numbers devices
+/// whose names clash, and the number changes when devices come and go.
+fn unnumbered(name: &str) -> String {
+    match name.split_once('(') {
+        Some((head, tail)) => match tail.split_once("- ") {
+            Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                format!("{head}({rest}")
+            }
+            _ => name.to_string(),
+        },
+        None => name.to_string(),
+    }
+}
+
+/// The device called `name`, or else the same device under a different Windows number.
+fn find(devs: impl Iterator<Item = cpal::Device>, name: &str) -> Res<cpal::Device> {
+    let devs: Vec<_> = devs.collect();
+    let want = unnumbered(name);
+    let named = |d: &cpal::Device| dev_name(d);
+    if let Some(i) = devs.iter().position(|d| named(d).as_deref() == Some(name)) {
+        return Ok(devs.into_iter().nth(i).unwrap());
+    }
+    if let Some(i) = devs
+        .iter()
+        .position(|d| named(d).is_some_and(|n| unnumbered(&n) == want))
+    {
+        return Ok(devs.into_iter().nth(i).unwrap());
+    }
+    Err(match want.split_once("(OpenPotato ") {
+        Some((_, cable)) => format!(
+            "the OpenPotato {} cable no longer exists. Add that app again (Add input › App) or pick another device",
+            cable.trim_end_matches(')')
+        ),
+        None => format!("no such device: {name}"),
+    }
+    .into())
 }
 
 /// Accept only f32 configs; returns the stream config.
@@ -1190,5 +1223,27 @@ mod tests {
         assert_eq!((sa[0].lost, sb[0].lost, sb[0].late), (0, 0, 0));
         assert_eq!((sb[0].channels, sb[0].format), (2, Format::Int16));
         assert!(pct(0.5) < 30.0, "median latency {:.1} ms", pct(0.5));
+    }
+}
+
+#[cfg(test)]
+mod unnumbered_tests {
+    use super::unnumbered;
+    #[test]
+    fn strips_windows_number() {
+        assert_eq!(
+            unnumbered("Microphone Array (3- OpenPotato Desktop)"),
+            "Microphone Array (OpenPotato Desktop)"
+        );
+        assert_eq!(
+            unnumbered("Speakers (OpenPotato Mic)"),
+            "Speakers (OpenPotato Mic)"
+        );
+        assert_eq!(unnumbered("Speakers (USB-UAC AP)"), "Speakers (USB-UAC AP)");
+        assert_eq!(
+            unnumbered("Speakers (3- USB-UAC AP)"),
+            "Speakers (USB-UAC AP)"
+        );
+        assert_eq!(unnumbered("Line In"), "Line In");
     }
 }

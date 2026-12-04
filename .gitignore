@@ -4,3 +4,4 @@ target/
 /driver/**/x64/
 /dist/
 /tools/driver-test.log
+/docs/driver-test-state.md

@@ -7,6 +7,7 @@
   --r-sm: 5px; --r-md: 8px; --r-lg: 12px; --r-pill: 999px;
   --dur-fast: 120ms; --dur: 200ms; --dur-slow: 320ms;
   --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
   --tap: 32px;
 
   color-scheme: dark;
@@ -32,7 +33,12 @@
   --meter-off: #1f242b;
   --shadow-1: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 1px 2px rgba(0, 0, 0, .35);
   --shadow-pop: 0 16px 48px rgba(0, 0, 0, .55);
+  --shadow-2: 0 1px 0 rgba(255, 255, 255, .05) inset, 0 8px 24px rgba(0, 0, 0, .45);
   --backdrop: rgba(5, 6, 8, .55);
+  --boost: #8a6a35;      /* fader track above 0 dB */
+  --boost-ink: #f2b84b;  /* readout above 0 dB */
+  --meter-dim: #4a5059;  /* a silent channel's meter */
+  --hold: #ebe8e1;
 }
 [data-theme="light"] {
   color-scheme: light;
@@ -58,7 +64,12 @@
   --meter-off: #e3dfd6;
   --shadow-1: 0 1px 2px rgba(40, 30, 10, .08);
   --shadow-pop: 0 16px 48px rgba(40, 30, 10, .18);
+  --shadow-2: 0 1px 2px rgba(40, 30, 10, .06), 0 8px 22px rgba(40, 30, 10, .11);
   --backdrop: rgba(30, 26, 20, .28);
+  --boost: #e0bb7a;
+  --boost-ink: #8a5500;
+  --meter-dim: #c9c4b9;
+  --hold: #1a1c20;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -165,11 +176,13 @@ input[type="range"]:focus-visible { outline-offset: 4px; }
 .session { display: flex; align-items: center; gap: var(--s2); }
 .state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-2); margin-right: var(--s1); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
-.state[data-state="running"] .dot { background: var(--ok); box-shadow: 0 0 0 0 var(--ok); animation: pulse 2s var(--ease-out) infinite; }
+.dot { position: relative; }
+.state[data-state="running"] .dot { background: var(--ok); }
+.state[data-state="running"] .dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--ok); animation: ring 2s var(--ease-out) infinite; }
 .state[data-state="starting"] .dot { background: var(--warn); }
 .state[data-state="error"] .dot { background: var(--err); }
 .state[data-state="error"] { color: var(--err); }
-@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
+@keyframes ring { from { transform: scale(1); opacity: .55; } to { transform: scale(2.8); opacity: 0; } }
 #go[aria-pressed="true"] { background: var(--surface-3); color: var(--text); border-color: var(--line-strong); }
 
 /* ---------- Views ---------- */
@@ -220,21 +233,27 @@ select.dev.none { color: var(--text-3); }
 /* Bass / mid / treble: three short vertical sliders with a centre (0 dB) tick. */
 .tone { display: grid; grid-template-columns: repeat(3, 1fr); justify-items: center; gap: 2px; padding-top: var(--s2); border-top: 1px solid var(--line); }
 
-/* Meters: a fixed green-amber-red gradient, covered from the top by the unlit part.
-   Only transform changes per frame. Ranges: -60..+3 dBFS; amber from -12, red from -3. */
+/* Meters: a fixed green-amber-red gradient, covered from the top by the unlit part (which lets
+   the segments show faintly, like an unlit LED bar). Only transform and opacity change per frame.
+   Ranges: -60..+3 dBFS; amber from about -12, red from -3. --lo/--mid/--hi go grey when silent. */
+@property --lo { syntax: "<color>"; inherits: true; initial-value: #4fcf78; }
+@property --mid { syntax: "<color>"; inherits: true; initial-value: #f2b84b; }
+@property --hi { syntax: "<color>"; inherits: true; initial-value: #ef6b5b; }
+html { --lo: var(--ok); --mid: var(--warn); --hi: var(--err); }
 .meter {
-  position: relative; width: 20px; overflow: hidden; border-radius: 3px;
-  background: linear-gradient(to top, var(--ok) 0 76%, var(--warn) 76% 90.5%, var(--err) 90.5%);
+  position: relative; width: 20px; overflow: hidden; border-radius: 4px;
+  background: linear-gradient(to top, var(--lo) 0 68%, var(--mid) 78% 87%, var(--hi) 93%);
 }
 .meter::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(to top, transparent 0 3px, var(--surface) 3px 4px); }
-.meter .cover { position: absolute; inset: 0; background: var(--meter-off); transform-origin: top; transform: scaleY(1); }
-.meter .hold { position: absolute; left: 0; right: 0; height: 2px; bottom: calc(var(--h, 0) * 100% - 2px); background: var(--text); z-index: 1; opacity: .85; }
+.meter .cover { position: absolute; inset: 0; background: color-mix(in srgb, var(--meter-off) 88%, transparent); transform-origin: top; transform: scaleY(1); }
+.meter .hold { position: absolute; inset: 0; z-index: 1; background: linear-gradient(var(--hold) 0 2px, transparent 2px); transform: translateY(100%); opacity: 0; transition: opacity var(--dur) var(--ease-out); }
 .clip { width: 20px; height: 6px; border-radius: 2px; background: var(--meter-off); border: 0; padding: 0; cursor: pointer; }
 .clip.on { background: var(--err); }
 .meter-col { display: grid; grid-template-rows: 6px 1fr; gap: 3px; justify-items: center; }
-.hmeter { position: relative; height: 8px; overflow: hidden; border-radius: 3px; background: linear-gradient(to right, var(--ok) 0 76%, var(--warn) 76% 90.5%, var(--err) 90.5%); }
+.hmeter { position: relative; height: 8px; overflow: hidden; border-radius: 3px; background: linear-gradient(to right, var(--lo) 0 68%, var(--mid) 78% 87%, var(--hi) 93%); }
 .hmeter::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(to right, transparent 0 3px, var(--surface) 3px 4px); }
-.hmeter .cover { position: absolute; inset: 0; background: var(--meter-off); transform-origin: right; transform: scaleX(1); }
+.hmeter .cover { position: absolute; inset: 0; background: color-mix(in srgb, var(--meter-off) 88%, transparent); transform-origin: right; transform: scaleX(1); }
+.hmeter .hold { position: absolute; inset: 0; z-index: 1; background: linear-gradient(to left, var(--hold) 0 2px, transparent 2px); transform: translateX(-100%); opacity: 0; transition: opacity var(--dur) var(--ease-out); }
 .bus .tog.mute { min-height: 28px; }
 .net-tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--accent); }
 .net-tag .i { width: 12px; height: 12px; }
@@ -310,11 +329,8 @@ select.dev.none { color: var(--text-3); }
 dialog { color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); padding: 0; box-shadow: var(--shadow-pop); }
 dialog::backdrop { background: var(--backdrop); }
 .modal { width: min(520px, calc(100vw - 32px)); border-radius: var(--r-lg); }
-.modal[open] { animation: pop var(--dur) var(--ease-out); }
 .drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(400px, 100vw); height: 100%; max-height: 100%; border-width: 0 0 0 1px; }
-.drawer[open] { animation: slide var(--dur-slow) var(--ease-out); }
-@keyframes pop { from { opacity: 0; transform: scale(.96); } }
-@keyframes slide { from { transform: translateX(24px); opacity: 0; } }
+@keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: var(--s4) var(--s4) var(--s2); }
 .dlg-body { display: grid; gap: var(--s3); padding: var(--s2) var(--s4) var(--s4); }
 .drawer .dlg-body { overflow-y: auto; max-height: calc(100% - 64px); }
@@ -488,7 +504,6 @@ body[data-mode="advanced"] #view-easy { display: none !important; }
 
 /* ---------- First-run setup (full window) ---------- */
 .setup { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; border: 0; background: var(--bg); }
-.setup[open] { animation: pop var(--dur) var(--ease-out); }
 .setup-in { display: grid; grid-template-rows: auto 1fr auto; gap: var(--s5); width: min(600px, 100%); min-height: 100%; margin: 0 auto; padding: var(--s5) var(--s4); }
 .setup-top { display: grid; gap: var(--s2); }
 .setup-top p { font-size: var(--fs-sm); }
@@ -637,3 +652,116 @@ body[data-mode="advanced"] #view-easy { display: none !important; }
 .pc-ch label { overflow-wrap: anywhere; }
 .pc-ch input[type="range"] { width: 100%; accent-color: var(--accent); }
 .pc-ch output { text-align: right; }
+
+/* ---------- Refresh: depth, states and motion ----------
+   Motion answers an action (open, add, remove, press) or shows that sound is flowing.
+   Reduced motion turns it all off (see the end of this section and motion.js). */
+
+/* Cards: soft depth, a lift on hover, an accent edge while something inside has focus. */
+.ec, .ch {
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur) var(--ease-out), transform var(--dur) var(--ease-out),
+    background-color var(--dur-slow) var(--ease-out), --lo var(--dur-slow) var(--ease-out), --mid var(--dur-slow) var(--ease-out), --hi var(--dur-slow) var(--ease-out);
+}
+.ec { view-transition-class: card; }
+.ec:hover { border-color: var(--line-strong); box-shadow: var(--shadow-2); transform: translateY(-1px); }
+.ch:hover { border-color: var(--line-strong); }
+:is(.ec, .ch):focus-within { border-color: color-mix(in srgb, var(--accent) 50%, var(--line-strong)); }
+.ec.tagged, .ch.tagged { border-left-color: var(--tag); }
+
+/* Buttons and toggles: a small press. */
+.btn, .icon-btn, .tog, .net-pill, .tile { transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.tog:active, .icon-btn:active, .net-pill:active { transform: scale(.94); }
+.tog.mute[aria-pressed="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--mute) 22%, transparent); }
+.tog.solo[aria-pressed="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--solo) 22%, transparent); }
+
+/* Sliders: the thumb grows while dragged; the part above 0 dB is tinted amber (that range boosts).
+   0 dB sits at 5/6 of the travel (-60..+12 dB); the travel is the track minus one thumb. */
+input[type="range"]::-webkit-slider-thumb { transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.1); }
+input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.25); box-shadow: 0 0 0 1px var(--accent), 0 0 0 6px var(--accent-soft); }
+.fader.v:active::-webkit-slider-thumb { transform: scale(1.12); box-shadow: 0 0 0 1px var(--accent), 0 4px 10px rgba(0, 0, 0, .3); }
+input[data-gain]:not(.v)::-webkit-slider-runnable-track, .pc-ch input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--line-strong) 0 calc(8px + (100% - 16px) * 5 / 6), var(--boost) 0);
+}
+.fader.v::-webkit-slider-runnable-track { background: linear-gradient(to top, var(--line-strong) 0 calc(7px + (100% - 14px) * 5 / 6), var(--boost) 0); }
+output.boost { color: var(--boost-ink); }
+
+/* Silent channels: muted, no device, or not soloed while another input is. The meter and
+   slider go grey, the card steps back; text keeps its contrast. */
+:is(.ec, .ch):is([data-off], :has(.tog.mute[aria-pressed="true"])),
+#strips:has(.tog.solo[aria-pressed="true"]) .ch.strip:not(:has(.tog.solo[aria-pressed="true"])),
+:where(body:has(#strips .tog.solo[aria-pressed="true"])) .ec[data-solo="false"] {
+  --lo: var(--meter-dim); --mid: var(--meter-dim); --hi: var(--meter-dim);
+  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+  & input[type="range"] { filter: grayscale(1); opacity: .6; }
+  & :is(.meter, .hmeter) { opacity: .7; }
+  & output { color: var(--text-3); }
+  & .ec-ico { color: var(--text-3); background: var(--surface-2); }
+}
+input[type="range"], .meter, .hmeter, .ec-ico, output { transition: filter var(--dur-slow) var(--ease-out), opacity var(--dur-slow) var(--ease-out), color var(--dur) var(--ease-out), background-color var(--dur) var(--ease-out); }
+/* Easy cards also say why, next to the name. */
+.ec-t { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s2); }
+.ec-t small { grid-column: 1 / -1; }
+.ec-t::after { grid-area: 1 / 2; align-self: center; padding: 0 8px; font: 600 11px/18px var(--font); border-radius: var(--r-pill); color: var(--text-2); background: var(--surface-3); }
+:where(body:has(#strips .tog.solo[aria-pressed="true"])) .ec[data-solo="false"] .ec-t::after { content: "Not soloed"; }
+.ec[data-off] .ec-t::after { content: "No device"; }
+.ec:has(.tog.mute[aria-pressed="true"]) .ec-t::after { content: "Muted"; color: var(--mute); background: color-mix(in srgb, var(--mute) 14%, transparent); }
+
+/* Audio on: the switch glows and breathes, the label has a live dot, and the arrows between
+   inputs and outputs run left to right. */
+.power { position: relative; }
+.power::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
+  box-shadow: 0 0 0 4px var(--accent-soft), 0 0 22px -4px var(--accent); transition: opacity var(--dur-slow) var(--ease-out); }
+.power[aria-pressed="true"]::before { opacity: 1; animation: breathe 2.6s ease-in-out infinite alternate; }
+.power[aria-pressed="true"] strong::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 7px 1px 0; border-radius: 50%; background: var(--ok); animation: live 1.6s ease-in-out infinite; }
+.power .knob::after { transition: transform var(--dur) cubic-bezier(.3, 1.5, .5, 1), background-color var(--dur) var(--ease-out); }
+.power:active .knob::after { transform: scaleX(1.15); }
+.power[aria-pressed="true"]:active .knob::after { transform: translateX(18px) scaleX(1.15); }
+body:has(#e-power[aria-pressed="true"]) .e-mid { color: var(--accent); opacity: .9; }
+body:has(#e-power[aria-pressed="true"]) .e-mid .i { animation: flow 1.8s ease-in-out infinite; }
+.e-mid .i:nth-child(2) { animation-delay: .2s; }
+.e-mid .i:nth-child(3) { animation-delay: .4s; }
+.e-mid { transition: color var(--dur-slow) var(--ease-out), opacity var(--dur-slow) var(--ease-out); }
+@keyframes breathe { from { opacity: .35; } to { opacity: 1; } }
+@keyframes live { 50% { opacity: .35; transform: scale(.75); } }
+@keyframes flow { 0%, 100% { opacity: .35; transform: translateX(-2px); } 50% { opacity: 1; transform: translateX(2px); } }
+
+/* Restart: the icon spins while devices reopen. */
+[data-restart].busy .i { animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+
+/* Dialogs, the settings panel, the effects drawer and the card menu fade and rise in and out
+   (allow-discrete keeps them in the top layer until the exit finishes). */
+dialog, .menu {
+  opacity: 0; transform: translateY(8px) scale(.98);
+  transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out),
+    overlay var(--dur) var(--ease-out) allow-discrete, display var(--dur) var(--ease-out) allow-discrete;
+}
+dialog[open], .menu:popover-open { opacity: 1; transform: none; }
+@starting-style { dialog[open] { opacity: 0; transform: translateY(8px) scale(.98); } }
+.menu { transform: translateY(-4px); transition-duration: var(--dur-fast); }
+@starting-style { .menu:popover-open { opacity: 0; transform: translateY(-4px); } }
+.drawer { transform: translateX(32px); transition-duration: var(--dur-slow); }
+@starting-style { .drawer[open] { opacity: 0; transform: translateX(32px); } }
+.setup { transform: none; }
+@starting-style { .setup[open] { opacity: 0; transform: none; } }
+dialog::backdrop { background: transparent; transition: background-color var(--dur) var(--ease-out), overlay var(--dur) allow-discrete, display var(--dur) allow-discrete; }
+dialog[open]::backdrop { background: var(--backdrop); }
+@starting-style { dialog[open]::backdrop { background: transparent; } }
+
+/* Toasts slide in from the right (and out again: motion.js leave()). */
+.toast { animation: toast-in var(--dur-slow) var(--ease-out); }
+@keyframes toast-in { from { opacity: 0; transform: translateX(24px); } }
+
+/* View transitions: the Easy/Advanced switch cross-fades; cards added or removed in Easy mode
+   rise in and shrink out while the others slide to their new places. */
+::view-transition-group(*) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-out); }
+::view-transition-new(*.card):only-child { animation: card-in var(--dur-slow) var(--ease-out) both; }
+::view-transition-old(*.card):only-child { animation: card-out var(--dur) var(--ease-in) both; }
+@keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(.97); } }
+@keyframes card-out { to { opacity: 0; transform: scale(.95); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ec:hover { transform: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

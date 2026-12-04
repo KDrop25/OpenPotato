@@ -17,6 +17,7 @@ function setupStepHTML() {
       const t = store.get("op.theme", null) ?? "system";
       return `<p class="lead">OpenPotato mixes your microphone, apps and music and sends them to any speakers, headphones, apps or other PCs.</p>
         <p class="muted">A few quick questions and you're ready. You can change everything later, and skip any step.</p>
+        <div class="row wrap"><button class="btn" type="button" id="su-vm">${icon("wand")}<span>Coming from VoiceMeeter? Bring its setup over</span></button></div>
         <fieldset class="choices"><legend>Theme</legend>${radio("su-theme", "light", "Light", t === "light")}${radio("su-theme", "dark", "Dark", t === "dark")}${radio("su-theme", "system", "Same as Windows", t === "system")}</fieldset>`;
     }
     case 1:
@@ -157,6 +158,7 @@ async function suMakeDefault() {
 }
 
 $("#su-back").addEventListener("click", () => goStep(suStep - 1));
+$("#setup").addEventListener("click", (e) => { if (e.target.closest("#su-vm")) { $("#setup").close("done"); openMigrate(); } });
 $("#su-next").addEventListener("click", () => (suStep === SETUP_STEPS.length - 1 ? $("#setup").close("done") : goStep(suStep + 1)));
 
 $("#setup").addEventListener("change", async (e) => {

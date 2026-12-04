@@ -108,6 +108,29 @@ fn match_device(name: &str, have: &[String]) -> Option<String> {
     }
 }
 
+/// A colour from the UI palette for a channel, by its label, device and kind ("" = none).
+fn color_for(name: &str, dev: &str, kind: &str) -> &'static str {
+    let t = format!("{name} {dev} {kind}").to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
+    if has(&["mic", "vocal", "voice"]) && !has(&["apps"]) {
+        "#e5484d"
+    } else if has(&["spotify", "music", "song"]) {
+        "#46a758"
+    } else if has(&["discord", "chat", "call", "teams", "zoom", "skype"]) {
+        "#8e4ec6"
+    } else if has(&["desktop", "game", "system"]) {
+        "#0090ff"
+    } else if has(&["apps"]) {
+        "#d6409f"
+    } else if has(&["headphone", "headset"]) {
+        "#ffc53d"
+    } else if has(&["speaker"]) {
+        "#f76b15"
+    } else {
+        ""
+    }
+}
+
 /// `inputs` / `outputs`: the device names this PC has now. Returns the preset and notes on
 /// what could not be carried over.
 pub fn import(
@@ -302,6 +325,14 @@ pub fn import(
         }
     }
 
+    // Colours by what each channel is, so the imported desk reads at a glance.
+    for (m, dev) in p.strip_meta.iter_mut().zip(&p.inputs) {
+        m.color = color_for(&m.name, dev.as_deref().unwrap_or(""), &m.kind).into();
+    }
+    for (m, dev) in p.bus_meta.iter_mut().zip(&p.outputs) {
+        m.color = color_for(&m.name, dev.as_deref().unwrap_or(""), &m.kind).into();
+    }
+
     let vban = tags(section(xml, "VBANConfiguration"));
     let master_on = vban
         .iter()
@@ -341,6 +372,7 @@ pub fn import(
                         || !p.strip_meta[s].kind.is_empty()
                         || p.vban_in.iter().any(|v| v.strip == s)
                 };
+                let first = strip;
                 let strip = match busy(&p, strip) {
                     false => Some(strip),
                     true => (0..STRIPS).rev().find(|&s| !busy(&p, s)).inspect(|&free| {
@@ -353,11 +385,15 @@ pub fn import(
                         ));
                     }),
                 };
-                let Some(strip) = strip else {
-                    notes.push(format!(
-                        "Stream \"{name}\" was skipped: every input is in use."
-                    ));
-                    continue;
+                let (strip, enabled) = match strip {
+                    Some(s) => (s, enabled),
+                    None => {
+                        notes.push(format!(
+                            "Stream \"{name}\" is kept turned off on In {}: every input is in use. Turn it on there to use it instead.",
+                            first + 1
+                        ));
+                        (first, false)
+                    }
                 };
                 p.vban_in.push(VbanIn {
                     strip,
@@ -407,6 +443,19 @@ pub fn import(
                 });
             }
             _ => {}
+        }
+    }
+    // Unlabelled channels fed only by the network take the stream's name.
+    for v in p.vban_in.iter().filter(|v| v.enabled) {
+        let m = &mut p.strip_meta[v.strip];
+        if m.name.is_empty() && p.inputs[v.strip].is_none() && !v.name.is_empty() {
+            m.name = v.name.clone();
+        }
+    }
+    for v in &p.vban_out {
+        let m = &mut p.bus_meta[v.bus];
+        if m.name.is_empty() && p.outputs[v.bus].is_none() && !v.name.is_empty() {
+            m.name = v.name.clone();
         }
     }
     if fx_skipped {
@@ -503,6 +552,9 @@ mod tests {
             ("desktop", "Desktop audio")
         );
         assert_eq!(p.bus_meta[5].kind, "apps");
+        assert_eq!(p.strip_meta[0].color, "#e5484d", "MIC is red");
+        assert_eq!(p.strip_meta[5].color, "#0090ff", "Desktop audio is blue");
+        assert_eq!(p.bus_meta[5].color, "#d6409f", "To apps");
         assert!(notes
             .iter()
             .any(|n| n.contains("CABLE-C") && n.contains("App input")));

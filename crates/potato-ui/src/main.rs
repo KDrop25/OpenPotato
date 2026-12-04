@@ -160,6 +160,81 @@ fn import_voicemeeter(xml: String) -> Cmd<(Preset, Vec<String>)> {
     potato_core::voicemeeter::import(&xml, &d.inputs, &d.outputs)
 }
 
+#[derive(Serialize)]
+struct VmFile {
+    path: String,
+    /// Seconds since 1970 of the last change (newest first in the list).
+    modified: u64,
+    xml: String,
+}
+
+/// VoiceMeeter settings files on this PC: VoiceMeeter's own autosaves in %APPDATA% and any
+/// "Save Settings" export in Documents\Voicemeeter or on the Desktop.
+#[tauri::command(async)]
+fn voicemeeter_files() -> Vec<VmFile> {
+    use std::path::PathBuf;
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let home = env("USERPROFILE");
+    let dirs: Vec<PathBuf> = [
+        env("APPDATA"),
+        home.as_ref()
+            .map(|h| h.join("Documents").join("Voicemeeter")),
+        home.as_ref().map(|h| h.join("Desktop")),
+        env("OneDrive").map(|o| o.join("Desktop")),
+        env("OneDrive").map(|o| o.join("Documents").join("Voicemeeter")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut out: Vec<VmFile> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("xml"))
+        })
+        .filter(|e| e.metadata().is_ok_and(|m| m.len() < 4 << 20))
+        .filter_map(|e| {
+            let xml = std::fs::read_to_string(e.path()).ok()?;
+            xml.contains("<VBAudioVoicemeeterSettings").then(|| VmFile {
+                path: e.path().display().to_string(),
+                modified: e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs()),
+                xml,
+            })
+        })
+        .collect();
+    out.sort_by_key(|f| std::cmp::Reverse(f.modified));
+    out.dedup_by(|a, b| a.path.eq_ignore_ascii_case(&b.path));
+    out
+}
+
+/// Whether VoiceMeeter (any edition) is running; it holds devices OpenPotato needs.
+#[tauri::command(async)]
+fn voicemeeter_running() -> bool {
+    let mut cmd = std::process::Command::new("tasklist");
+    cmd.args(["/FO", "CSV", "/NH"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flash
+    }
+    cmd.output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|l| l.to_lowercase().starts_with("\"voicemeeter"))
+        })
+        .unwrap_or(false)
+}
+
 /// Save `text` where the user picks. Async so the dialog does not block the UI thread.
 /// Returns the path, or None if the user cancelled.
 #[tauri::command]
@@ -325,6 +400,13 @@ fn create_cable(name: String) -> Cmd<cables::Cable> {
     cables::create(&[name])?
         .pop()
         .ok_or_else(|| "no cable was created".into())
+}
+
+/// Create several cables with one admin prompt.
+#[cfg(windows)]
+#[tauri::command(async)]
+fn create_cables(names: Vec<String>) -> Cmd<Vec<cables::Cable>> {
+    cables::create(&names)
 }
 
 /// Rename an OpenPotato cable's Windows device (one admin prompt). Returns its new endpoints.
@@ -602,6 +684,8 @@ fn main() {
             meters,
             normalize,
             import_voicemeeter,
+            voicemeeter_files,
+            voicemeeter_running,
             save_file,
             auto_assign_cables,
             cables,
@@ -624,6 +708,8 @@ fn main() {
             remove_cable,
             #[cfg(windows)]
             rename_cable,
+            #[cfg(windows)]
+            create_cables,
             #[cfg(windows)]
             list_op_cables,
             #[cfg(windows)]

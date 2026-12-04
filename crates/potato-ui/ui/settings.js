@@ -86,7 +86,7 @@ function hotkeysHTML() {
     <h3 class="set-h">Setup</h3>
     <div class="row"><button class="btn" data-setup>Run setup again</button><span class="muted">Walks through devices, cables, network and shortcuts.</span></div>
     <h3 class="set-h">Config file</h3>
-    <div class="row wrap"><button class="btn" data-cfg="export">Export config</button><button class="btn" data-cfg="import">Import config</button>
+    <div class="row wrap"><button class="btn" data-cfg="export">Export config</button><button class="btn" data-cfg="import">Import config</button><button class="btn" data-migrate>Move from VoiceMeeter…</button>
       <span class="muted">Moves your setup, saved presets and shortcuts to another PC. Import also reads VoiceMeeter settings files (.xml).</span></div>`;
 }
 

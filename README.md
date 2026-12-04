@@ -26,6 +26,9 @@ See `docs/DESIGN.md` for the architecture and its known limits.
   adapter; one-click Windows Firewall permission. See `docs/network.md`.
 - Auto-assignment of installed virtual cables; an own virtual cable driver (test build,
   `docs/virtual-devices.md`).
+- Config export and import (setup, saved presets and settings in one JSON file). Import also
+  reads VoiceMeeter Standard / Banana / Potato settings files (Menu > Save Settings): devices,
+  labels, gains, routes, comp/gate, panels and VBAN streams; anything else is listed after import.
 - Presets as JSON; older presets keep loading as features are added. First-run setup wizard,
   dark and light themes, keyboard shortcuts in the app (press `?`).
 

@@ -172,7 +172,7 @@ const row = (c, min, max, step, tag) => `<div class="ch">
   <input type="range" id="${c.key}-v" min="${min}" max="${max}" step="${step}" data-k="${c.key}">
   <button class="mute" id="${c.key}-m" data-k="${c.key}" aria-label="Mute ${esc(c.name)}">Mute</button>
   <div class="lvl" aria-hidden="true"><i id="${c.key}-l"></i></div></div>`;
-const chRow = (c) => row(c, -60, 6, 0.5, c.name !== c.label ? c.label : "");
+const chRow = (c) => row(c, -60, 12, 0.5, c.name !== c.label ? c.label : "");
 const appRow = (a) => row(a, 0, 100, 1, a.music ? "Music" : "");
 
 function update(c, value, text, muted, level) {

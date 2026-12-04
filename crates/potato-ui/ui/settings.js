@@ -356,7 +356,7 @@ function onRemote(a) {
   const okI = Number.isInteger(a.i) && a.i >= 0 && a.i < 8;
   if (a.type === "audio") { if (typeof a.on === "boolean" && a.on !== running) toggleEngine(); }
   else if ((kind === "strip" || kind === "bus") && okI && what === "gain" && Number.isFinite(a.db)) {
-    setLevel(kind, a.i, a.db <= -60 ? 0 : 10 ** (Math.min(6, a.db) / 20));
+    setLevel(kind, a.i, a.db <= -60 ? 0 : 10 ** (Math.min(12, a.db) / 20));
   } else if ((kind === "strip" || kind === "bus") && okI && what === "mute" && typeof a.on === "boolean") setMute(kind, a.i, a.on);
 }
 

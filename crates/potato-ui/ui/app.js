@@ -8,7 +8,7 @@ const HW = 5; // In 1-5 and A1-A5 are hardware; In 6-8 and B1-B3 virtual
 const VIEWS = ["mixer", "routing", "network", "presets"];
 const FORMATS = ["int16", "int24", "int32", "float32", "float64"];
 const FMIN = -600; // fader units are 0.1 dB; the bottom stop is silence
-const FMAX = 60; // +6 dB (engine gain 2.0)
+const FMAX = 120; // +12 dB (engine gain ~3.98); the bus output is hard-clipped to ±1
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -27,6 +27,7 @@ let sel = { kind: "strip", i: 0 }; // target of M / S / E shortcuts
 // ---------- Small helpers ----------
 const toFader = (g) => (g <= 0 ? FMIN : Math.max(FMIN, Math.min(FMAX, Math.round(200 * Math.log10(g)))));
 const toGain = (v) => (v <= FMIN ? 0 : 10 ** (v / 200));
+const boost = (g) => (g > 1.0001 ? " boost" : ""); // above 0 dB: amplifying
 function dbText(g) {
   if (g <= 0) return "−∞";
   const d = Math.round(200 * Math.log10(g)) / 10;
@@ -41,6 +42,11 @@ const COLORS = ["#e5484d", "#f76b15", "#ffc53d", "#46a758", "#12a594", "#0090ff"
 const tagColor = (kind, i) => { const c = (kind === "strip" ? preset.strip_meta : preset.bus_meta)[i]?.color ?? ""; return /^#[0-9a-f]{6}$/i.test(c) ? c : ""; };
 const tagStyle = (kind, i) => (tagColor(kind, i) ? ` style="--tag:${tagColor(kind, i)}"` : "");
 const tagName = (kind, i) => (kind === "strip" ? preset.strip_meta : preset.bus_meta)[i]?.name ?? "";
+// No device, or one that isn't plugged in: the channel is silent (greyed out).
+const offDev = (kind, i) => {
+  const dev = (kind === "strip" ? preset.inputs : preset.outputs)[i], list = kind === "strip" ? devices.inputs : devices.outputs;
+  return dev ? list.length > 0 && !list.includes(dev) : (kind === "strip" ? stripKind(i) : busKind(i)) === "device";
+};
 const label = (kind, i) => (kind === "strip" ? stripLabel(i) : BUS[i]);
 const netIn = (i) => preset.vban_in.find((v) => v.strip === i);
 const netOut = (b) => preset.vban_out.filter((v) => v.bus === b && v.strip == null); // strip sets: that input is sent instead
@@ -65,7 +71,7 @@ function toast(msg, { kind = "", action, onAction, ms = 5000 } = {}) {
   t.className = `toast ${kind}`;
   t.setAttribute("role", kind === "err" ? "alert" : "status");
   t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button class="btn sm">${esc(action)}</button>` : ""}`;
-  const done = () => t.remove();
+  const done = () => leave(t); // motion.js
   if (action) $("button", t).addEventListener("click", () => { onAction(); done(); });
   const box = homeToasts();
   box.append(t);
@@ -134,6 +140,11 @@ let lastWarn = "";
 
 // Like a mixing desk's "restart audio engine": list devices again and reopen everything.
 async function restartEngine() {
+  const spin = $$("[data-restart]");
+  spin.forEach((b) => b.classList.add("busy"));
+  try { await restartNow(); } finally { spin.forEach((b) => b.classList.remove("busy")); }
+}
+async function restartNow() {
   try { devices = await invoke("devices"); } catch { /* keep the old list */ }
   lastWarn = ""; // show what is still skipped
   renderAll();
@@ -174,7 +185,7 @@ function stripHTML(s, i) {
   const src = `<label class="vh" for="dev-in-${i}">Source for ${name}</label>
     <select id="dev-in-${i}" class="dev${stripUsed(i) ? "" : " none"}" data-in="${i}" title="${esc(stripUsed(i) ? `${stripName(i)}${preset.inputs[i] ? ` (${preset.inputs[i]})` : ""}` : "No input")}">${stripSelectHTML(i)}</select>
     ${preset.inputs[i] ? `<small class="dev-full">${esc(preset.inputs[i])}</small>` : ""}`;
-  return `<article class="ch strip${tagColor("strip", i) ? " tagged" : ""}" data-sel="strip-${i}" aria-labelledby="sn${i}"${tagStyle("strip", i)}>
+  return `<article class="ch strip${tagColor("strip", i) ? " tagged" : ""}" data-sel="strip-${i}"${offDev("strip", i) ? " data-off" : ""} aria-labelledby="sn${i}"${tagStyle("strip", i)}>
     <div class="ch-head">
       <h3 id="sn${i}">${name}${tagName("strip", i) ? `<small class="ch-tag">${esc(tagName("strip", i))}</small>` : ""}</h3>${kindBadge("strip", i)}
       ${shaped.length ? `<span class="shape-dot" title="Sound shaping on: ${shaped.join(", ")}"><span class="vh">Sound shaping on: ${shaped.join(", ")}</span></span>` : ""}
@@ -189,7 +200,7 @@ function stripHTML(s, i) {
         <div class="meter" aria-hidden="true"><i class="cover" id="ms${i}"></i><i class="hold" id="hs${i}"></i></div>
       </div>
     </div>
-    <output class="db" id="gs${i}" data-db="strip-${i}">${dbText(s.gain)} dB</output>
+    <output class="db${boost(s.gain)}" id="gs${i}" data-db="strip-${i}">${dbText(s.gain)} dB</output>
     <div class="ms">
       <button class="tog mute" data-mute="strip-${i}" aria-pressed="${s.mute}" title="Mute (M)">M</button>
       <button class="tog solo" data-solo="${i}" aria-pressed="${s.solo}" title="Solo: hear only soloed inputs (S)">S</button>
@@ -203,7 +214,7 @@ function stripHTML(s, i) {
 
 function busHTML(b, i) {
   const nets = netOut(i);
-  return `<article class="ch bus${tagColor("bus", i) ? " tagged" : ""}" data-sel="bus-${i}" aria-labelledby="bn${i}"${tagStyle("bus", i)}>
+  return `<article class="ch bus${tagColor("bus", i) ? " tagged" : ""}" data-sel="bus-${i}"${offDev("bus", i) ? " data-off" : ""} aria-labelledby="bn${i}"${tagStyle("bus", i)}>
     <div class="ch-head"><h3 id="bn${i}">${BUS[i]}${tagName("bus", i) ? `<small class="ch-tag">${esc(tagName("bus", i))}</small>` : ""}</h3>${kindBadge("bus", i)}
       ${nets.length ? `<span class="net-tag" title="Also sent over the network to ${esc(nets.map((n) => n.to).join(", "))}">${icon("network")}VBAN</span>` : ""}
       ${fxButton("bus", i, b.eq.enabled || b.limiter.enabled)}</div>
@@ -215,7 +226,7 @@ function busHTML(b, i) {
       <div class="scale" aria-hidden="true">${scaleHTML()}</div>
       <div class="meter-col"><span></span><div class="meter" aria-hidden="true"><i class="cover" id="mb${i}"></i><i class="hold" id="hb${i}"></i></div></div>
     </div>
-    <output class="db" id="gb${i}" data-db="bus-${i}">${dbText(b.gain)} dB</output>
+    <output class="db${boost(b.gain)}" id="gb${i}" data-db="bus-${i}">${dbText(b.gain)} dB</output>
     <button class="tog mute" data-mute="bus-${i}" aria-pressed="${b.mute}" title="Mute (M)">M</button>
     ${miniToneHTML("bus", i)}
   </article>`;
@@ -657,7 +668,7 @@ function setLevel(kind, i, g) {
     if (f !== document.activeElement) f.value = toFader(g);
     f.setAttribute("aria-valuetext", `${dbText(g)} dB`);
   }
-  for (const o of $$(`[data-db="${kind}-${i}"]`)) o.textContent = `${dbText(g)} dB`;
+  for (const o of $$(`[data-db="${kind}-${i}"]`)) { o.textContent = `${dbText(g)} dB`; o.classList.toggle("boost", !!boost(g)); }
   pushGraph();
 }
 
@@ -724,6 +735,7 @@ function toggleSolo(i) {
   const s = preset.graph.strips[i];
   s.solo = !s.solo;
   syncPressed(`[data-solo="${i}"]`, s.solo);
+  for (const c of $$(`.ec[data-ch="strip-${i}"]`)) c.dataset.solo = s.solo; // Easy cards grey out when another input is soloed
   pushGraph();
 }
 
@@ -957,7 +969,7 @@ document.addEventListener("keydown", (e) => {
 
 // ---------- Meters ----------
 // Peaks arrive as linear values since the last poll. Display range -60..+3 dBFS, with a
-// 24 dB/s fall and a 1.5 s peak hold, like a hardware desk.
+// 24 dB/s fall and a 1.5 s peak hold that then sinks, like a hardware desk.
 const levelFrac = (v) => (v <= 0.001 ? 0 : Math.min(1, Math.max(0, (20 * Math.log10(v) + 60) / 63)));
 const shown = new Float32Array(16), held = new Float32Array(16), heldAt = new Float64Array(16);
 let lastFrame = performance.now();
@@ -967,11 +979,17 @@ function drawMeter(slot, v, cover, hold, horizontal) {
   const f = levelFrac(v);
   const fall = ((now - lastFrame) / 1000) * (24 / 63);
   shown[slot] = Math.max(f, shown[slot] - fall);
-  if (f >= held[slot] || now - heldAt[slot] > 1500) { held[slot] = f; heldAt[slot] = now; }
+  if (f >= held[slot]) { held[slot] = f; heldAt[slot] = now; }
+  else if (now - heldAt[slot] > 1500) held[slot] = Math.max(f, held[slot] - fall / 2); // then sinks at 12 dB/s
   if (!cover) return;
   cover.style.transform = horizontal ? `scaleX(${1 - shown[slot]})` : `scaleY(${1 - shown[slot]})`;
-  hold.style.setProperty("--h", held[slot]);
-  hold.style.opacity = held[slot] > 0.01 ? ".85" : "0";
+  drawHold(hold, held[slot], horizontal);
+}
+// Peak-hold tick: a full-size layer whose leading edge is the tick, moved by transform only.
+function drawHold(hold, h, horizontal) {
+  if (!hold) return;
+  hold.style.transform = horizontal ? `translateX(${(h - 1) * 100}%)` : `translateY(${(1 - h) * 100}%)`;
+  hold.style.opacity = h > 0.01 ? "1" : "0";
 }
 
 async function meterLoop() {

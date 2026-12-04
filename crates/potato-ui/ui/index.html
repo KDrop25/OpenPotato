@@ -23,6 +23,7 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
     <symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20 14.5 9.5M16 3v3M20.5 4.5l-2 2M21 9h-3M13 4.5l1.5 1.5"/></symbol>
+    <symbol id="i-restart" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.8"/><path d="M15.8 8.2a5.5 5.5 0 0 1 0 7.6M8.2 15.8a5.5 5.5 0 0 1 0-7.6M18.7 5.3a9.5 9.5 0 0 1 0 13.4M5.3 18.7a9.5 9.5 0 0 1 0-13.4"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V9M7 13.5l5-5 5 5M5 4h14"/></symbol>
@@ -71,6 +72,7 @@
     <button class="btn" id="mode" title="Switch between the easy view and the full mixer"><svg class="i" aria-hidden="true"><use href="#i-mixer"/></svg><span>Advanced mixer</span></button>
     <span class="state" id="state" role="status" data-state="stopped"><i class="dot" aria-hidden="true"></i><span id="state-text">Stopped</span></span>
     <button class="btn primary" id="go" aria-keyshortcuts="Control+Enter" title="Start or stop audio (Ctrl+Enter)"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg><span>Start</span></button>
+    <button class="icon-btn" data-restart aria-label="Restart audio engine" title="Restart audio engine: reopens every device (use after plugging something in or if sound stops)"><svg class="i" aria-hidden="true"><use href="#i-restart"/></svg></button>
     <button class="icon-btn" id="theme" aria-label="Switch theme" title="Switch theme (T)"><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg></button>
     <button class="icon-btn" id="help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg class="i" aria-hidden="true"><use href="#i-keys"/></svg></button>
     <button class="icon-btn" data-open="hotkeys" aria-label="Settings" title="Settings: keyboard shortcuts and setup"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg></button>
@@ -84,6 +86,7 @@
     <div class="e-power">
       <button class="power" id="e-power" aria-pressed="false" aria-describedby="e-power-sub"><span class="knob" aria-hidden="true"></span><span><strong id="e-power-text">Audio is off</strong><small id="e-power-sub">Turn on to start</small></span></button>
       <div class="row wrap">
+        <button class="btn" data-restart title="Reopens every device (use after plugging something in or if sound stops)"><svg class="i" aria-hidden="true"><use href="#i-restart"/></svg><span>Restart audio</span></button>
         <button class="btn" data-open="remote"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>Phone remote</span></button>
         <button class="btn" data-open="hotkeys"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Settings</span></button>
       </div>

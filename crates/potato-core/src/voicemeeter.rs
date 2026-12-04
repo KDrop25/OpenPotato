@@ -277,6 +277,31 @@ pub fn import(
         }
     }
 
+    // VoiceMeeter's first virtual input is the Windows default playback device, i.e. desktop
+    // audio; its B1 is the default recording device. OpenPotato's own Desktop and Mic devices
+    // play those parts (the app fills in the device names).
+    if let Some(i) = strip_at(hw_in + 1) {
+        let m = &mut p.strip_meta[i];
+        m.kind = "desktop".into();
+        if m.name.is_empty() {
+            m.name = "Desktop audio".into();
+        }
+    }
+    if let Some(b) = bus_at(hw_out + 1) {
+        let m = &mut p.bus_meta[b];
+        m.kind = "apps".into();
+        if m.name.is_empty() {
+            m.name = "To apps".into();
+        }
+    }
+    for d in p.inputs.iter().flatten() {
+        if d.to_lowercase().contains("cable") {
+            notes.push(format!(
+                "\"{d}\" is a virtual cable an app plays into. OpenPotato can give that app its own cable instead: add it as an App input."
+            ));
+        }
+    }
+
     let vban = tags(section(xml, "VBANConfiguration"));
     let master_on = vban
         .iter()
@@ -312,7 +337,9 @@ pub fn import(
                 // VoiceMeeter mixes a stream into a strip with a device; OpenPotato gives each
                 // stream its own strip, so a busy one moves to a free strip with the same routing.
                 let busy = |p: &Preset, s: usize| {
-                    p.inputs[s].is_some() || p.vban_in.iter().any(|v| v.strip == s)
+                    p.inputs[s].is_some()
+                        || !p.strip_meta[s].kind.is_empty()
+                        || p.vban_in.iter().any(|v| v.strip == s)
                 };
                 let strip = match busy(&p, strip) {
                     false => Some(strip),
@@ -385,7 +412,7 @@ pub fn import(
     if fx_skipped {
         notes.push("VoiceMeeter's EQ and karaoke settings were not imported; use Tone and the bus EQ here.".into());
     }
-    notes.push("Not imported: VoiceMeeter's own virtual inputs/outputs (pick devices for In 6-8 and B1-B3), Modulation, reverb, delay, recorder, MIDI and sample rate.".into());
+    notes.push("VoiceMeeter's virtual input is now Desktop audio and its B1 is To apps. Not imported: its other virtual inputs/outputs, Modulation, reverb, delay, recorder and MIDI.".into());
     Ok((p, notes))
 }
 
@@ -471,6 +498,14 @@ mod tests {
         assert!(p.graph.strips[6].routes[7], "virtual strip 2 -> In 7, B3");
         assert_eq!(p.strip_meta[0].name, "MIC");
         assert_eq!(p.strip_meta[6].name, "Music");
+        assert_eq!(
+            (p.strip_meta[5].kind.as_str(), p.strip_meta[5].name.as_str()),
+            ("desktop", "Desktop audio")
+        );
+        assert_eq!(p.bus_meta[5].kind, "apps");
+        assert!(notes
+            .iter()
+            .any(|n| n.contains("CABLE-C") && n.contains("App input")));
         assert_eq!(p.bus_meta[7].name, "Stream");
         assert!((p.graph.buses[0].gain - 0.398).abs() < 0.01);
         assert!(p.graph.buses[7].mute);

@@ -207,9 +207,88 @@ pub fn restore_all() -> i32 {
 
 pub use windows::Win32::Media::Audio::{eCapture as RECORDING, eRender as PLAYBACK};
 
+/// Every (direction, role) pair, in a fixed order for snapshots.
+const SLOTS: [(EDataFlow, ERole); 6] = [
+    (eRender, eConsole),
+    (eRender, eMultimedia),
+    (eRender, eCommunications),
+    (eCapture, eConsole),
+    (eCapture, eMultimedia),
+    (eCapture, eCommunications),
+];
+
+/// The default device id for every slot, so a change Windows makes by itself can be undone.
+pub type Snapshot = Vec<Option<String>>;
+
+pub fn snapshot() -> Snapshot {
+    SLOTS.iter().map(|&(f, r)| default_id(f, r)).collect()
+}
+
+/// Slots whose default differs between two snapshots (and had one before).
+fn changed(before: &Snapshot, now: &Snapshot) -> Vec<usize> {
+    (0..before.len())
+        .filter(|&i| before[i].is_some() && before[i] != now.get(i).cloned().flatten())
+        .collect()
+}
+
+/// Put back any default that changed since `before` (Windows makes a newly added audio device
+/// the default on its own). Returns how many were put back.
+pub fn put_back(before: &Snapshot) -> Res<usize> {
+    let fix = changed(before, &snapshot());
+    if fix.is_empty() {
+        return Ok(0);
+    }
+    com();
+    let pc: IPolicyConfig = unsafe { CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL) }
+        .map_err(|e| e.message())?;
+    for &i in &fix {
+        let h = HSTRING::from(before[i].as_deref().unwrap_or_default());
+        let _ = unsafe { pc.SetDefaultEndpoint(PCWSTR(h.as_ptr()), SLOTS[i].1) };
+    }
+    Ok(fix.len())
+}
+
+/// `OpenPotato.exe --defaults`: the default device for each direction and role.
+pub fn report() -> i32 {
+    let names: Vec<(String, String)> = [eRender, eCapture]
+        .iter()
+        .flat_map(|&f| endpoints(f).unwrap_or_default())
+        .collect();
+    for ((f, r), id) in SLOTS.iter().zip(snapshot()) {
+        let role = ROLES
+            .iter()
+            .find(|(x, _)| x == r)
+            .map(|(_, n)| *n)
+            .unwrap_or("?");
+        let name = id
+            .as_ref()
+            .and_then(|id| names.iter().find(|(i, _)| i == id))
+            .map(|(_, n)| n.as_str())
+            .unwrap_or("(none)");
+        println!("{} {role}: {name}", dir(*f));
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_slots() {
+        let s = |v: &[Option<&str>]| v.iter().map(|x| x.map(String::from)).collect::<Snapshot>();
+        let before = s(&[Some("a"), Some("b"), None]);
+        assert_eq!(
+            changed(&before, &s(&[Some("a"), Some("b"), Some("c")])),
+            Vec::<usize>::new()
+        );
+        assert_eq!(changed(&before, &s(&[Some("x"), Some("b"), None])), vec![0]);
+        assert_eq!(
+            changed(&before, &s(&[Some("a")])),
+            vec![1],
+            "missing now = changed"
+        );
+    }
 
     /// Read-only on the live system: the policy object casts to the pinned IID.
     #[test]

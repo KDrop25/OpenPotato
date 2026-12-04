@@ -77,7 +77,58 @@ pub fn friendly(name: &str) -> String {
         .filter(|c| !matches!(c, '(' | ')' | '\\' | '/' | '"'))
         .take(40)
         .collect();
-    format!("{PREFIX}{}", clean.trim())
+    let clean = clean.trim();
+    match clean.strip_prefix(PREFIX) {
+        Some(_) => clean.to_string(), // already "OpenPotato X": don't double the prefix
+        None => format!("{PREFIX}{clean}"),
+    }
+}
+
+/// The cable for a system role ("Desktop" / "Mic"), also under the older doubled name.
+pub fn system(cables: &[Cable], role: &str) -> Option<Cable> {
+    cables
+        .iter()
+        .find(|c| c.name == role || c.name == format!("{PREFIX}{role}"))
+        .cloned()
+}
+
+/// `OpenPotato.exe --install-system` (the installer runs it): create the Desktop and Mic cables
+/// if missing (one admin prompt) and make them Windows' default playback and recording.
+/// Without the driver this reports and stops; the app's setup explains what to do.
+pub fn install_system() -> i32 {
+    let have = list();
+    let missing: Vec<String> = ["Desktop", "Mic"]
+        .into_iter()
+        .filter(|r| system(&have, r).is_none())
+        .map(String::from)
+        .collect();
+    if !missing.is_empty() {
+        if let Err(m) = create(&missing) {
+            eprintln!("OpenPotato devices not created: {m}");
+            return 0; // not fatal for the install
+        }
+    }
+    let now = list();
+    let (Some(desk), Some(mic)) = (system(&now, "Desktop"), system(&now, "Mic")) else {
+        eprintln!("OpenPotato devices are missing after creation");
+        return 0;
+    };
+    let r = crate::defaults::set_default(crate::defaults::PLAYBACK, &desk.playback).and(
+        crate::defaults::set_default(crate::defaults::RECORDING, &mic.capture),
+    );
+    if let Err(m) = &r {
+        eprintln!("could not set the default devices: {m}");
+    }
+    i32::from(r.is_err())
+}
+
+/// `OpenPotato.exe --uninstall-system` (the uninstaller runs it): put the user's previous
+/// defaults back and remove every OpenPotato cable (one admin prompt).
+pub fn uninstall_system() -> i32 {
+    let restored = crate::defaults::restore_all();
+    let ids: Vec<String> = list().into_iter().map(|c| c.instance).collect();
+    let removed = ids.is_empty() || remove(&ids).is_ok();
+    i32::from(restored != 0 || !removed)
 }
 
 struct DevInfo(HDEVINFO);
@@ -135,35 +186,58 @@ fn create_device(name: &str) -> Res<String> {
                 err.message()
             ));
         }
-        // Installing the driver resets the name from the INF; set ours again and restart the
-        // device so Windows names its speaker and microphone after it.
-        let fname = wide(&friendly(name));
-        SetupDiSetDeviceRegistryPropertyW(
-            set.0,
-            &mut info,
-            SPDRP_FRIENDLYNAME,
-            Some(as_bytes(&fname)),
-        )
-        .map_err(e)?;
-        let params = SP_PROPCHANGE_PARAMS {
-            ClassInstallHeader: SP_CLASSINSTALL_HEADER {
-                cbSize: std::mem::size_of::<SP_CLASSINSTALL_HEADER>() as u32,
-                InstallFunction: DIF_PROPERTYCHANGE,
-            },
-            StateChange: DICS_PROPCHANGE,
-            Scope: DICS_FLAG_GLOBAL,
-            HwProfile: 0,
-        };
-        SetupDiSetClassInstallParamsW(
-            set.0,
-            Some(&info),
-            Some(&params.ClassInstallHeader),
-            std::mem::size_of::<SP_PROPCHANGE_PARAMS>() as u32,
-        )
-        .map_err(e)?;
-        SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set.0, Some(&info)).map_err(e)?;
+        // Installing the driver resets the name from the INF; set ours again.
+        name_and_restart(&set, &mut info, name)?;
         Ok(instance)
     }
+}
+
+/// Set a cable's device name and restart it, so Windows names its speaker and microphone
+/// "Speakers (OpenPotato <name>)" / "Microphone (OpenPotato <name>)".
+unsafe fn name_and_restart(set: &DevInfo, info: &mut SP_DEVINFO_DATA, name: &str) -> Res<()> {
+    let fname = wide(&friendly(name));
+    SetupDiSetDeviceRegistryPropertyW(set.0, info, SPDRP_FRIENDLYNAME, Some(as_bytes(&fname)))
+        .map_err(e)?;
+    let params = SP_PROPCHANGE_PARAMS {
+        ClassInstallHeader: SP_CLASSINSTALL_HEADER {
+            cbSize: std::mem::size_of::<SP_CLASSINSTALL_HEADER>() as u32,
+            InstallFunction: DIF_PROPERTYCHANGE,
+        },
+        StateChange: DICS_PROPCHANGE,
+        Scope: DICS_FLAG_GLOBAL,
+        HwProfile: 0,
+    };
+    SetupDiSetClassInstallParamsW(
+        set.0,
+        Some(info),
+        Some(&params.ClassInstallHeader),
+        std::mem::size_of::<SP_PROPCHANGE_PARAMS>() as u32,
+    )
+    .map_err(e)?;
+    SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set.0, Some(info)).map_err(e)
+}
+
+/// (Elevated) rename an OpenPotato cable: its device and both endpoints follow.
+fn rename_device(instance: &str, name: &str) -> Res<Cable> {
+    if !instance.to_uppercase().starts_with(r"ROOT\MEDIA\")
+        || !list()
+            .iter()
+            .any(|c| c.instance.eq_ignore_ascii_case(instance))
+    {
+        return Err(format!("{instance} is not an OpenPotato cable"));
+    }
+    unsafe {
+        let set =
+            DevInfo(SetupDiCreateDeviceInfoList(Some(&GUID_DEVCLASS_MEDIA), None).map_err(e)?);
+        let mut info = SP_DEVINFO_DATA {
+            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        SetupDiOpenDeviceInfoW(set.0, &HSTRING::from(instance), None, 0, Some(&mut info))
+            .map_err(e)?;
+        name_and_restart(&set, &mut info, name)?;
+    }
+    wait_endpoints(instance, name)
 }
 
 /// (Elevated) remove a cable device by instance id. Only OpenPotato cables (ROOT\MEDIA\...).
@@ -321,17 +395,30 @@ pub fn cli(args: &[String]) -> i32 {
         .collect();
     com();
     let result: Res<serde_json::Value> = match rest.first().map(|s| s.as_str()) {
-        Some("create") => rest[1..]
-            .iter()
-            .map(|n| create_device(n).and_then(|id| wait_endpoints(&id, n)))
-            .collect::<Res<Vec<Cable>>>()
-            .map(|v| serde_json::json!(v)),
+        Some("create") => {
+            // Windows makes a new audio device the default by itself; a cable must never take
+            // over PC sound, so whatever the defaults were is put back afterwards.
+            let before = crate::defaults::snapshot();
+            let made = rest[1..]
+                .iter()
+                .map(|n| create_device(n).and_then(|id| wait_endpoints(&id, n)))
+                .collect::<Res<Vec<Cable>>>();
+            std::thread::sleep(Duration::from_millis(500)); // Windows switches a moment later
+            let _ = crate::defaults::put_back(&before);
+            made.map(|v| serde_json::json!(v))
+        }
+        Some("rename") if rest.len() == 3 => {
+            rename_device(rest[1], rest[2]).map(|c| serde_json::json!([c]))
+        }
         Some("remove") => rest[1..]
             .iter()
             .map(|id| remove_device(id))
             .collect::<Res<Vec<()>>>()
             .map(|_| serde_json::json!([])),
-        _ => Err("usage: --cable create <name>... | remove <instance>...".into()),
+        _ => Err(
+            "usage: --cable create <name>... | rename <instance> <name> | remove <instance>..."
+                .into(),
+        ),
     };
     let body = match &result {
         Ok(v) => serde_json::json!({ "ok": v }),
@@ -391,6 +478,15 @@ pub fn create(names: &[String]) -> Res<Vec<Cable>> {
     serde_json::from_value(elevated(&args)?).map_err(|e| e.to_string())
 }
 
+pub fn rename(instance: &str, name: &str) -> Res<Cable> {
+    let v: Vec<Cable> =
+        serde_json::from_value(elevated(&["rename".into(), instance.into(), name.into()])?)
+            .map_err(|e| e.to_string())?;
+    v.into_iter()
+        .next()
+        .ok_or_else(|| "the cable was not renamed".into())
+}
+
 pub fn remove(instances: &[String]) -> Res<()> {
     let mut args = vec!["remove".to_string()];
     args.extend(instances.iter().cloned());
@@ -405,6 +501,21 @@ mod tests {
     fn names_and_keys() {
         assert_eq!(friendly("Spotify"), "OpenPotato Spotify");
         assert_eq!(friendly("A (b) / \"c\""), "OpenPotato A b  c");
+        assert_eq!(friendly("OpenPotato Desktop"), "OpenPotato Desktop");
+        let c = |n: &str| Cable {
+            name: n.into(),
+            playback: String::new(),
+            capture: String::new(),
+            instance: n.into(),
+        };
+        assert_eq!(
+            system(&[c("Spotify"), c("OpenPotato Desktop")], "Desktop")
+                .unwrap()
+                .name,
+            "OpenPotato Desktop"
+        );
+        assert_eq!(system(&[c("Mic")], "Mic").unwrap().name, "Mic");
+        assert!(system(&[c("Spotify")], "Desktop").is_none());
         assert_eq!(devnode_key(r"ROOT\MEDIA\0008"), "root#media#0008");
         assert!(remove_device(r"USB\VID_1234\5").is_err()); // never touches other devices
     }

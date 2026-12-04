@@ -42,9 +42,9 @@ function setupStepHTML() {
       return `<p>OpenPotato can sit in front of Windows like a mixing desk:</p>
         <ul class="su-list"><li><strong>Desktop audio:</strong> everything your PC plays comes into OpenPotato first, as an input you can mix.</li>
           <li><strong>OpenPotato Mic:</strong> call and recording apps hear your mix as their microphone.</li></ul>
-        <p class="muted">This needs the OpenPotato cable driver, and Windows asks for permission for each new device. Your current speakers and microphone are remembered; Settings can put them back any time. Skip this step to leave Windows as it is.</p>
+        <p class="muted">The installer sets this up. If Windows changed it since (a new headset can take over), press the button to put it back. Your previous speakers and microphone are remembered; Settings can put them back any time.</p>
         ${suSwitch("su-auto", "Start OpenPotato when I sign in", suPc.auto)}
-        <div class="row"><button class="btn primary" type="button" id="su-pc"${suPc.state === "busy" || suPc.state === "done" ? " disabled" : ""}>${suPc.state === "done" ? "Done" : "Make OpenPotato my sound device"}</button></div>
+        <div class="row"><button class="btn primary" type="button" id="su-pc"${suPc.state === "busy" || suPc.state === "done" ? " disabled" : ""}>${suPc.state === "done" ? "Ready" : "Make OpenPotato my sound device"}</button></div>
         <p class="note${suPc.state === "err" ? " err" : ""}" id="su-pc-note" role="status">${esc(suPc.note)}</p>`;
     case 5:
       return `<div class="fw-slot"></div>
@@ -111,6 +111,14 @@ async function openSetup() {
   suSecond = false;
   suUsed = [usedStrips(), usedBuses()];
   suPc = { state: "", note: "", auto: true };
+  // The installer normally did this already; then the step only confirms it.
+  invoke("default_status").then((st) => {
+    const d = opCable(DESKTOP), m = opCable(MIC);
+    if (d && m && st?.playback === d.playback && st?.recording === m.capture && !suPc.state) {
+      Object.assign(suPc, { state: "done", note: "Ready: PC sound runs through OpenPotato Desktop, and apps hear your mix as OpenPotato Mic." });
+      if (suStep === 4) renderSetup(false);
+    }
+  }).catch(() => {});
   $("#setup").returnValue = "";
   suEnd.mode = mode;
   suEnd.start = running;
@@ -130,20 +138,15 @@ async function openSetup() {
 // PC sound switched to OpenPotato without the Desktop audio input that receives it.
 async function suMakeDefault() {
   const note = (state, text) => { suPc.state = state; suPc.note = text; renderSetup(false); $("#su-pc").focus(); };
-  note("busy", "Creating OpenPotato's sound devices. Approve the Windows prompts…");
+  note("busy", "Setting up OpenPotato's sound devices. Approve the Windows prompt if it appears…");
   try {
-    if (!preset.strip_meta.some((m) => m.kind === "desktop")) {
-      const c = await ensureCable(DESKTOP), i = freeSlot(stripUsed, true);
-      await invoke("set_default_playback", { device: c.playback });
-      if (i !== undefined) putStrip(i, c.capture, { kind: "desktop", name: "Desktop audio" });
-      save();
-    }
-    if (!preset.bus_meta.some((m) => m.kind === "apps")) {
-      const c = await ensureCable(MIC), b = freeSlot(busUsed, true);
-      await invoke("set_default_recording", { device: c.capture });
-      if (b !== undefined) putBus(b, c.playback, { kind: "apps", name: "To apps" });
-      save();
-    }
+    const d = await ensureCable(DESKTOP);
+    await invoke("set_default_playback", { device: d.playback });
+    const m = await ensureCable(MIC);
+    await invoke("set_default_recording", { device: m.capture });
+    ensureSystem();
+    save();
+    pollDefaults(true);
   } catch (e) {
     toast(`${DRIVER_NOTE} (${e})`, { kind: "err" });
     return note("err", `${DRIVER_NOTE} ${e}`);

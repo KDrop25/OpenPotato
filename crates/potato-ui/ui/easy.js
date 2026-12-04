@@ -9,9 +9,13 @@ let apps = [];
 let opCables = []; // list_op_cables(): OpenPotato's own cables
 let pollTimer, pollErr = "";
 const repinned = new Set(); // pids already moved back onto their cable this session
-const DESKTOP = "OpenPotato Desktop", MIC = "OpenPotato Mic";
+// The two system devices the installer creates: "OpenPotato Desktop" is Windows' default
+// playback (Desktop audio comes from it), "OpenPotato Mic" its default recording (To apps).
+const DESKTOP = "Desktop", MIC = "Mic";
+let defSt = null; // default_status(): which devices Windows uses now
+let defAt = 0;
 const DRIVER_NOTE = "The OpenPotato cable driver is needed for apps and PC sound.";
-const EMPTY_S = { kind: "", name: "", app_exe: "", cable_instance: "" }, EMPTY_B = { kind: "", name: "" };
+const EMPTY_S = { kind: "", name: "", app_exe: "", cable_instance: "", color: "" }, EMPTY_B = { kind: "", name: "", color: "" };
 
 function setMode(m) {
   mode = m;
@@ -35,7 +39,7 @@ const usedStrips = () => ALL.filter(stripUsed), usedBuses = () => ALL.filter(bus
 const freeSlot = (used, virtual) => (virtual ? [5, 6, 7, 0, 1, 2, 3, 4] : ALL).find((k) => !used(k));
 const stripKind = (i) => sMeta(i).kind || (netIn(i) ? "network" : "device");
 const busKind = (b) => bMeta(b).kind || (!preset.outputs[b] && netOut(b).length ? "network" : "device");
-const opCable = (name) => opCables.find((c) => c.name === name);
+const opCable = (name) => opCables.find((c) => c.name === name || c.name === `OpenPotato ${name}`); // older builds doubled the prefix
 const isOpEnd = (n) => opCables.some((c) => c.playback === n || c.capture === n);
 const sameExe = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
@@ -57,9 +61,12 @@ function busSub(b) {
   return OUT_KIND[k][1];
 }
 
-// Desktop audio must never play back into the cable it is captured from (an endless echo).
+// Desktop audio must never play back into the cable it is captured from (an endless echo),
+// nor into To apps by default: a call app plays to the default device and would hear itself.
 function isEcho(i, b) {
-  if (stripKind(i) !== "desktop" || !preset.outputs[b]) return false;
+  if (stripKind(i) !== "desktop") return false;
+  if (busKind(b) === "apps") return true;
+  if (!preset.outputs[b]) return false;
   const c = opCables.find((x) => x.capture === preset.inputs[i]) ?? opCable(DESKTOP);
   return preset.outputs[b] === c?.playback;
 }
@@ -113,14 +120,14 @@ function cardHTML(kind, i) {
   const name = s ? stripName(i) : busName(i);
   const ic = (s ? IN_KIND[stripKind(i)] : OUT_KIND[busKind(i)])[0];
   const id = `ec-${kind}-${i}`;
-  return `<article class="ec" aria-labelledby="${id}-n">
+  return `<article class="ec${tagColor(kind, i) ? " tagged" : ""}" aria-labelledby="${id}-n"${tagStyle(kind, i)}>
     <div class="ec-head">
       <span class="ec-ico" aria-hidden="true">${icon(ic)}</span>
       <div class="ec-t"><h4 id="${id}-n" title="${esc(name)}">${esc(name)}</h4><small>${esc(s ? stripSub(i) : busSub(i))}</small></div>
       ${sendsOf(kind, i).map(([v, k]) => `<button class="net-pill" id="${id}-ns${k}" role="switch" data-netsw="${k}" aria-checked="${v.enabled !== false}"
         aria-label="Send ${esc(name)} over the network" title="Network: ${esc(v.to)}">${icon("network")}<span aria-hidden="true">${v.enabled !== false ? "On" : "Off"}</span></button>`).join("")}
       <button class="icon-btn sm" id="${id}-m" data-menu="${kind}-${i}" aria-haspopup="menu" aria-expanded="false" aria-label="More for ${esc(name)}" title="More">${icon("more")}</button>
-    </div>
+    </div>${defWarn(kind, i)}
     <div class="ec-vol">
       <label class="vh" for="${id}-g">${esc(name)} volume</label>
       <input type="range" id="${id}-g" min="${FMIN}" max="${FMAX}" step="5" value="${toFader(o.gain)}" data-gain="${kind}-${i}" aria-valuetext="${dbText(o.gain)} dB" title="Volume (double-click for 0 dB)">
@@ -174,7 +181,7 @@ function openMenu(btn) {
   menuFor = { kind, i, btn };
   const item = (act, ic, text, cls = "") => `<button role="menuitem" tabindex="-1" class="${cls}" data-act="${act}">${icon(ic)}<span>${text}</span></button>`;
   menu.innerHTML = item("tone", "sliders", "Tone…") + (kind === "strip" ? item("plays", "speaker", "Plays on…") : "") +
-    item("send", "network", "Send over network…") + item("rename", "edit", "Rename") + `<hr>` + item("remove", "trash", "Remove", "danger");
+    item("send", "network", "Send over network…") + item("rename", "edit", "Name and colour…") + (isSystem(kind, i) ? "" : `<hr>` + item("remove", "trash", "Remove", "danger"));
   menu.setAttribute("aria-label", btn.getAttribute("aria-label"));
   menu.showPopover();
   btn.setAttribute("aria-expanded", "true");
@@ -343,7 +350,7 @@ async function releaseStrip(i) {
     if (m.cable_instance) await invoke("remove_cable", { instance: m.cable_instance });
     opCables = opCables.filter((c) => c.instance !== m.cable_instance);
     for (const a of apps) if (sameExe(a.exe, m.app_exe)) await invoke("set_app_device", { pid: a.pid, device: null }).catch(() => {});
-  } else if (k === "desktop") await invoke("restore_default_playback");
+  }
   preset.vban_in = preset.vban_in.filter((v) => v.strip !== i);
   putStrip(i, null, {});
 }
@@ -458,8 +465,13 @@ function sendDlg(kind, i) {
 }
 
 function renameDlg(kind, i) {
-  openDlg("Rename", `<form class="stack" data-form="rename" data-target="${kind}-${i}">
+  const cur = tagColor(kind, i), m = kind === "strip" ? sMeta(i) : bMeta(i);
+  const cable = kind === "strip" && m.kind === "app" && m.cable_instance;
+  const sw = (c, label) => `<label class="swatch"${c ? ` style="--sw:${c}"` : ""} title="${label}"><input type="radio" name="color" value="${c}"${c === cur ? " checked" : ""}><span class="vh">${label}</span></label>`;
+  openDlg("Name and colour", `<form class="stack" data-form="rename" data-target="${kind}-${i}">
     <div class="field"><label for="er-name">Name</label><input class="input" id="er-name" name="name" maxlength="40" value="${esc(cardName(kind, i))}" required></div>
+    <fieldset class="swatches"><legend>Colour</legend>${sw("", "No colour")}${COLORS.map((c, k) => sw(c, `Colour ${k + 1}`)).join("")}</fieldset>
+    ${cable ? `<label class="check"><input type="checkbox" name="win"> <span>Also rename its Windows device (Speakers / Microphone "OpenPotato <em>name</em>"). Windows asks for permission.</span></label>` : ""}
     <div class="dlg-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`, "#er-name");
   $("#er-name").select();
 }
@@ -533,10 +545,7 @@ async function pickBusOutput(b, v, sel) {
   const cur = preset.outputs[b] ?? "";
   sel.value = cur;
   if (v === cur) return;
-  if (busKind(b) === "apps") {
-    if (!(await confirmDialog(`Replace ${busName(b)}?`, "Windows goes back to your previous microphone.", "Replace"))) return;
-    try { await invoke("restore_default_recording"); } catch (e) { return toast(`Couldn't change ${BUS[b]}: ${e}`, { kind: "err" }); }
-  }
+  if (busKind(b) === "apps" && !(await confirmDialog(`Replace ${busName(b)}?`, "Apps that record from OpenPotato Mic stop hearing this mix.", "Replace"))) return;
   const net = netOut(b).length > 0;
   await change(() => putBus(b, v || null, v ? { kind: "device" } : net ? { kind: "network", name: bMeta(b).name } : {}), false);
 }
@@ -559,6 +568,7 @@ function repin() {
 async function easyPoll() {
   clearTimeout(pollTimer);
   if (mode === "easy" && !document.hidden && preset) {
+    pollDefaults();
     try { apps = await invoke("apps"); repin(); }
     catch (e) { if (`${e}` !== pollErr) { pollErr = `${e}`; toast(`Couldn't list apps: ${e}`, { kind: "err" }); } }
   }
@@ -580,6 +590,7 @@ $("#view-easy").addEventListener("click", (e) => {
     if (menuClosed === t) { menuClosed = null; return; } // this press closed its own menu
     openMenu(t);
   } else if (t.dataset.netsw !== undefined) toggleSend(+t.dataset.netsw);
+  else if (t.dataset.fixdef) fixDefault(t.dataset.fixdef);
 });
 
 dlg.addEventListener("click", async (e) => {
@@ -641,9 +652,23 @@ dlg.addEventListener("submit", async (e) => {
     const m = kind === "strip" ? sMeta(i) : bMeta(i);
     m.kind ||= kind === "strip" ? stripKind(i) : busKind(i);
     m.name = val("name");
+    m.color = f.elements.color?.value ?? "";
+    if (f.elements.win?.checked && m.cable_instance) {
+      busy("Renaming the Windows device. Approve the Windows prompt if it appears…");
+      let c;
+      try { c = await invoke("rename_cable", { instance: m.cable_instance, name: m.name }); }
+      catch (e) { unbusy(); return setNote(`Couldn't rename the Windows device: ${e}`, true); }
+      opCables = opCables.filter((x) => x.instance !== c.instance).concat([{ ...c, instance: c.instance.toUpperCase() }]);
+      preset.inputs[i] = c.capture; // the endpoint names follow the device name
+      for (const a of apps) if (sameExe(a.exe, m.app_exe)) invoke("set_app_device", { pid: a.pid, device: c.playback }).catch(() => {});
+      renderAll();
+      await pushGraph();
+      await restartIfRunning();
+      return done(`Renamed to ${m.name}, in Windows too`);
+    }
     renderAll();
     save();
-    return done(`Renamed to ${m.name}`);
+    return done(`Saved ${m.name}`);
   }
   if (d.form === "send") {
     const to = val("to"), issue = outIssue({ to });
@@ -660,9 +685,63 @@ dlg.addEventListener("submit", async (e) => {
   }
 });
 
+// Desktop audio and To apps are always there while the system devices exist. Returns
+// whether the preset changed (dry: only check).
+function ensureSystem(dry = false) {
+  const d = opCable(DESKTOP), m = opCable(MIC);
+  let changed = false;
+  if (d) {
+    const i = ALL.find((k) => sMeta(k).kind === "desktop"), at = i ?? freeSlot(stripUsed, true);
+    if (at !== undefined && preset.inputs[at] !== d.capture) {
+      changed = true;
+      if (!dry) putStrip(at, d.capture, { kind: "desktop", name: sMeta(at).kind === "desktop" ? sMeta(at).name : "Desktop audio" });
+    }
+  }
+  if (m) {
+    const b = ALL.find((k) => bMeta(k).kind === "apps"), at = b ?? freeSlot(busUsed, true);
+    if (at !== undefined && preset.outputs[at] !== m.playback) {
+      changed = true;
+      if (!dry) putBus(at, m.playback, { kind: "apps", name: bMeta(at).kind === "apps" ? bMeta(at).name : "To apps" });
+    }
+  }
+  return changed;
+}
+const isSystem = (kind, i) => (kind === "strip" ? stripKind(i) === "desktop" && !!opCable(DESKTOP) : busKind(i) === "apps" && !!opCable(MIC));
+
+// Is Windows still using OpenPotato's devices? (A new headset or the user may have changed it.)
+function defWarn(kind, i) {
+  if (!defSt || !isSystem(kind, i)) return "";
+  const [cur, want, flow, what] = kind === "strip"
+    ? [defSt.playback, opCable(DESKTOP).playback, "playback", "PC sound goes to"]
+    : [defSt.recording, opCable(MIC).capture, "recording", "Apps record from"];
+  if (!cur || cur === want) return "";
+  return `<p class="ec-warn" role="status">${icon("shield")}<span>${what} <strong>${esc(cur)}</strong>, not OpenPotato.</span>
+    <button class="btn sm" data-fixdef="${flow}">Fix</button></p>`;
+}
+async function pollDefaults(force = false) {
+  if (!force && Date.now() - defAt < 2000) return;
+  defAt = Date.now();
+  const old = defSt;
+  try { defSt = await invoke("default_status"); } catch { defSt = null; }
+  if (JSON.stringify(defSt) === JSON.stringify(old)) return;
+  // Re-rendering would close an open menu or pull focus; try again on the next poll.
+  if (menu.matches(":popover-open") || $("dialog[open]")) { defSt = old; defAt = 0; return; }
+  renderEasy();
+}
+async function fixDefault(flow) {
+  const c = opCable(flow === "playback" ? DESKTOP : MIC);
+  if (!c) return;
+  try { await invoke(flow === "playback" ? "set_default_playback" : "set_default_recording", { device: flow === "playback" ? c.playback : c.capture }); }
+  catch (e) { return toast(`Couldn't change the Windows default: ${e}`, { kind: "err" }); }
+  await pollDefaults(true);
+  toast(flow === "playback" ? "PC sound goes through OpenPotato again" : "Apps record from OpenPotato Mic again");
+}
+
 async function initEasy() {
   syncModeButton();
   try { opCables = await invoke("list_op_cables"); } catch { /* no driver: app and desktop inputs explain when used */ }
+  if (ensureSystem(true)) await change(() => ensureSystem());
   renderEasy();
+  pollDefaults(true);
   easyPoll();
 }

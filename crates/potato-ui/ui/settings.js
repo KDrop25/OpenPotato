@@ -13,6 +13,7 @@ const ACTIONS = {
 const actionsFor = (t) => (t === "audio" ? ["toggle"] : t === "media" ? ["play_pause", "next", "prev"]
   : t.startsWith("strip") ? ["mute", "up", "down", "solo"] : ["mute", "up", "down"]);
 
+const RATES = [[0, "Same as my devices"], [48000, "48 kHz"], [96000, "96 kHz (high quality)"], [192000, "192 kHz (highest)"]];
 let hk = { enabled: false, volKeys: false, volTarget: "bus-0", binds: [], ...store.get("op.hotkeys", {}) };
 let hkFailed = new Map(); // accel -> error from the backend
 let hkErr = {}; // "bind-3" | "vol" -> validation message
@@ -69,6 +70,10 @@ function hotkeysHTML() {
     </div>`).join("")}</div>`
       : `<div class="empty"><strong>No shortcuts yet</strong><span>For example: Ctrl + Alt + M to mute your microphone from any app.</span></div>`}
     <div class="row"><button class="btn" id="hk-add">${icon("plus")}<span>Add shortcut</span></button></div>
+    <h3 class="set-h">Audio quality</h3>
+    <div class="row wrap"><label for="set-rate">Mixing rate</label>
+      <select id="set-rate" class="input">${RATES.map(([v, t]) => `<option value="${v}"${(preset.sample_rate ?? 0) === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>
+    <p class="hint">OpenPotato mixes and sends network audio at this rate. Each device keeps the highest rate Windows runs it at (Sound settings, device, Advanced) and is converted, so any choice works with any device.</p>
     <h3 class="set-h">PC sound</h3>
     ${pcSound.auto === null ? "" : `<label class="switch"><span>Start OpenPotato when I sign in</span><input type="checkbox" role="switch" id="set-auto"${pcSound.auto ? " checked" : ""}></label>
     <p class="hint">While OpenPotato is your PC's sound device, PC sound only plays while it runs.</p>`}
@@ -125,7 +130,12 @@ hkBody.addEventListener("change", (e) => {
     b.target = t.value;
     if (!actionsFor(b.target).includes(b.action)) b.action = actionsFor(b.target)[0];
   } else if (d.hka) hk.binds[+d.hka].action = t.value;
-  else if (t.id === "set-auto") {
+  else if (t.id === "set-rate") {
+    preset.sample_rate = +t.value;
+    restartIfRunning();
+    toast(`Mixing rate: ${t.selectedOptions[0].textContent}`);
+    return;
+  } else if (t.id === "set-auto") {
     invoke("set_autostart", { on: t.checked }).then(() => (pcSound.auto = t.checked))
       .catch((err) => { t.checked = !t.checked; toast(`Couldn't change start at sign-in: ${err}`, { kind: "err" }); });
     return;

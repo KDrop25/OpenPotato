@@ -36,6 +36,11 @@ function dbText(g) {
 const devName = (n) => n || "";
 const isVirtualDev = (n) => /cable|virtual|voicemeeter|blackhole|loopback/i.test(n);
 const stripLabel = (i) => `In ${i + 1}`;
+// The user's colour for a card (only "#rrggbb" is ever put into a style).
+const COLORS = ["#e5484d", "#f76b15", "#ffc53d", "#46a758", "#12a594", "#0090ff", "#8e4ec6", "#d6409f"];
+const tagColor = (kind, i) => { const c = (kind === "strip" ? preset.strip_meta : preset.bus_meta)[i]?.color ?? ""; return /^#[0-9a-f]{6}$/i.test(c) ? c : ""; };
+const tagStyle = (kind, i) => (tagColor(kind, i) ? ` style="--tag:${tagColor(kind, i)}"` : "");
+const tagName = (kind, i) => (kind === "strip" ? preset.strip_meta : preset.bus_meta)[i]?.name ?? "";
 const label = (kind, i) => (kind === "strip" ? stripLabel(i) : BUS[i]);
 const netIn = (i) => preset.vban_in.find((v) => v.strip === i);
 const netOut = (b) => preset.vban_out.filter((v) => v.bus === b && v.strip == null); // strip sets: that input is sent instead
@@ -92,10 +97,14 @@ function setState(state, text) {
 async function start() {
   setState("starting", "Starting…");
   try {
-    await invoke("start", { preset });
+    const warnings = await invoke("start", { preset });
     running = true;
     const st = await invoke("status");
     setState("running", `Running · ${st.rate / 1000} kHz`);
+    // Skipped devices: the session runs without them. Repeat the toast only when it changes.
+    const w = (warnings ?? []).join(" ");
+    if (w && w !== lastWarn) toast(w, { kind: "err", ms: 12000 });
+    lastWarn = w;
     renderNetwork();
   } catch (e) {
     running = false;
@@ -113,6 +122,18 @@ async function stop() {
 
 const toggleEngine = () => (running ? stop() : start());
 async function restartIfRunning() { save(); if (running) await start(); }
+let lastWarn = "";
+
+// Like a mixing desk's "restart audio engine": list devices again and reopen everything.
+async function restartEngine() {
+  try { devices = await invoke("devices"); } catch { /* keep the old list */ }
+  lastWarn = ""; // show what is still skipped
+  renderAll();
+  if (!running) return toast("Device list refreshed. Turn audio on to start.");
+  await start();
+  if (running) toast("Audio engine restarted");
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-restart]")) restartEngine(); });
 
 // ---------- Mixer view ----------
 // Each input and output is a column card; cards are grouped hardware / virtual. Details
@@ -145,9 +166,9 @@ function stripHTML(s, i) {
   const src = `<label class="vh" for="dev-in-${i}">Source for ${name}</label>
     <select id="dev-in-${i}" class="dev${stripUsed(i) ? "" : " none"}" data-in="${i}" title="${esc(stripUsed(i) ? `${stripName(i)}${preset.inputs[i] ? ` (${preset.inputs[i]})` : ""}` : "No input")}">${stripSelectHTML(i)}</select>
     ${preset.inputs[i] ? `<small class="dev-full">${esc(preset.inputs[i])}</small>` : ""}`;
-  return `<article class="ch strip" data-sel="strip-${i}" aria-labelledby="sn${i}">
+  return `<article class="ch strip${tagColor("strip", i) ? " tagged" : ""}" data-sel="strip-${i}" aria-labelledby="sn${i}"${tagStyle("strip", i)}>
     <div class="ch-head">
-      <h3 id="sn${i}">${name}</h3>${kindBadge("strip", i)}
+      <h3 id="sn${i}">${name}${tagName("strip", i) ? `<small class="ch-tag">${esc(tagName("strip", i))}</small>` : ""}</h3>${kindBadge("strip", i)}
       ${shaped.length ? `<span class="shape-dot" title="Sound shaping on: ${shaped.join(", ")}"><span class="vh">Sound shaping on: ${shaped.join(", ")}</span></span>` : ""}
       ${fxButton("strip", i, s.gate.enabled || s.comp.enabled)}
     </div>
@@ -174,8 +195,8 @@ function stripHTML(s, i) {
 
 function busHTML(b, i) {
   const nets = netOut(i);
-  return `<article class="ch bus" data-sel="bus-${i}" aria-labelledby="bn${i}">
-    <div class="ch-head"><h3 id="bn${i}">${BUS[i]}</h3>${kindBadge("bus", i)}
+  return `<article class="ch bus${tagColor("bus", i) ? " tagged" : ""}" data-sel="bus-${i}" aria-labelledby="bn${i}"${tagStyle("bus", i)}>
+    <div class="ch-head"><h3 id="bn${i}">${BUS[i]}${tagName("bus", i) ? `<small class="ch-tag">${esc(tagName("bus", i))}</small>` : ""}</h3>${kindBadge("bus", i)}
       ${nets.length ? `<span class="net-tag" title="Also sent over the network to ${esc(nets.map((n) => n.to).join(", "))}">${icon("network")}VBAN</span>` : ""}
       ${fxButton("bus", i, b.eq.enabled || b.limiter.enabled)}</div>
     <label class="vh" for="dev-out-${i}">Output device for ${BUS[i]}</label>
@@ -504,9 +525,10 @@ function withDefaults(p) {
   for (const c of [...p.graph.strips, ...p.graph.buses]) c.tone ??= { bass: 0, mid: 0, treble: 0 };
   for (const s of p.graph.strips) for (const k in PADS) s[k] ??= { ...PADS[k].def };
   p.bind_ip ??= "";
+  p.sample_rate ??= 0;
   const meta = (m, d) => ({ ...d, ...m });
-  p.strip_meta = Array.from({ length: 8 }, (_, i) => meta(p.strip_meta?.[i], { kind: "", name: "", app_exe: "", cable_instance: "" }));
-  p.bus_meta = Array.from({ length: 8 }, (_, i) => meta(p.bus_meta?.[i], { kind: "", name: "" }));
+  p.strip_meta = Array.from({ length: 8 }, (_, i) => meta(p.strip_meta?.[i], { kind: "", name: "", app_exe: "", cable_instance: "", color: "" }));
+  p.bus_meta = Array.from({ length: 8 }, (_, i) => meta(p.bus_meta?.[i], { kind: "", name: "", color: "" }));
   for (const v of p.vban_in) v.enabled ??= true;
   for (const v of p.vban_out) { v.enabled ??= true; v.strip ??= null; }
   return p;

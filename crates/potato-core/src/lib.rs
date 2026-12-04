@@ -100,6 +100,9 @@ pub struct Preset {
     pub vban_out: Vec<VbanOut>,
     /// Network adapter address all network audio uses ("" = every adapter).
     pub bind_ip: String,
+    /// Mixing and network rate in Hz (Quality); 0 = the first device's own rate. Devices
+    /// keep the rate Windows runs them at and are resampled to this.
+    pub sample_rate: u32,
     /// Easy mode's view of each strip and bus (what it is, its name). The engine ignores it.
     pub strip_meta: [Meta; STRIPS],
     pub bus_meta: [Meta; BUSES],
@@ -114,6 +117,8 @@ pub struct Meta {
     pub name: String,
     pub app_exe: String,
     pub cable_instance: String,
+    /// The user's colour for this input or output ("#rrggbb", "" = none).
+    pub color: String,
 }
 
 pub use potato_vban::Format;

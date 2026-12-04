@@ -130,7 +130,8 @@ function setPaneHTML() {
     case "sound": return `<div class="set-card">
         ${pcSound.st ? `<p>Windows plays through <strong>${esc(pcSound.st.playback ?? "unknown")}</strong> and records from <strong>${esc(pcSound.st.recording ?? "unknown")}</strong>.</p>` : `<p class="muted">Checking Windows sound devices…</p>`}
         <div class="row wrap"><button class="btn" id="set-restore"${pcSound.st && !pcSound.st.saved_playback && !pcSound.st.saved_recording ? " disabled" : ""}>Restore my previous sound devices</button></div>
-        <p class="hint">Puts back the speakers and microphone Windows used before OpenPotato.</p></div>`;
+        <p class="hint">Puts back the speakers and microphone Windows used before OpenPotato.</p></div>
+      <div class="set-card drv-card">${driverHTML()}</div>`;
     case "configs": return configsHTML();
     case "shortcuts": return shortcutsHTML();
     case "pcs": return pcsHTML();
@@ -154,6 +155,7 @@ async function loadPcSound() {
   const [auto, st] = await Promise.all([invoke("get_autostart").catch(() => null), invoke("default_status").catch(() => null)]);
   pcSound = { auto, st };
   renderHotkeys();
+  loadDriver();
 }
 
 function renderHotkeys() {

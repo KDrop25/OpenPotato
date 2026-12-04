@@ -34,6 +34,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": [
+      "driver/*"
+    ],
     "shortDescription": "Open-source virtual audio mixer",
     "longDescription": "Clean-room virtual audio mixer: strips, buses, routing matrix, DSP and VBAN.",
     "windows": {

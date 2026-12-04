@@ -44,6 +44,7 @@ function setupStepHTML() {
         <ul class="su-list"><li><strong>Desktop audio:</strong> everything your PC plays comes into OpenPotato first, as an input you can mix.</li>
           <li><strong>OpenPotato Mic:</strong> call and recording apps hear your mix as their microphone.</li></ul>
         <p class="muted">The installer sets this up. If Windows changed it since (a new headset can take over), press the button to put it back. Your previous speakers and microphone are remembered; Settings can put them back any time.</p>
+        <div class="set-card drv-card">${driverHTML()}</div>
         ${suSwitch("su-auto", "Start OpenPotato when I sign in", suPc.auto)}
         <div class="row"><button class="btn primary" type="button" id="su-pc"${suPc.state === "busy" || suPc.state === "done" ? " disabled" : ""}>${suPc.state === "done" ? "Ready" : "Make OpenPotato my sound device"}</button></div>
         <p class="note${suPc.state === "err" ? " err" : ""}" id="su-pc-note" role="status">${esc(suPc.note)}</p>`;
@@ -129,6 +130,7 @@ async function openSetup() {
   }
   suBefore = JSON.stringify([preset.inputs, preset.outputs]);
   try { suCables = await invoke("cables"); } catch { suCables = []; }
+  loadDriver();
   renderSetup(false);
   openDialog($("#setup"));
   $("#su-h").focus();
@@ -149,7 +151,8 @@ async function suMakeDefault() {
     save();
     pollDefaults(true);
   } catch (e) {
-    toast(`${DRIVER_NOTE} (${e})`, { kind: "err" });
+    if (isDriverErr(e)) driverGuide(suMakeDefault);
+    else toast(`${DRIVER_NOTE} (${e})`, { kind: "err" });
     return note("err", `${DRIVER_NOTE} ${e}`);
   }
   try { await invoke("set_autostart", { on: suPc.auto }); }

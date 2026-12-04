@@ -1,10 +1,11 @@
 ; OpenPotato installer hooks (Tauri NSIS).
-; Install: create OpenPotato's two system devices (OpenPotato Desktop and OpenPotato Mic, one
-; Windows admin prompt) and make them Windows' default playback and recording devices, the way
-; a mixing desk sits in front of Windows. Without the cable driver this does nothing and the
-; app's first-run setup explains. The previous defaults are saved first.
-; Uninstall: put those previous devices back, remove every OpenPotato cable, and remove the
-; "start when I sign in" entry.
+; Install: in Windows test mode, add the bundled cable driver ($INSTDIR\driver) to the driver
+; store if missing, create OpenPotato's two system devices (OpenPotato Desktop and OpenPotato
+; Mic; one Windows admin prompt for all of it) and make them Windows' default playback and
+; recording devices, the way a mixing desk sits in front of Windows. With test mode off this
+; does nothing and the app explains. The previous defaults are saved first.
+; Uninstall: put those previous devices back, remove every OpenPotato cable and the cable
+; driver, and remove the "start when I sign in" entry.
 ; Auto-updates run the old uninstaller and the new installer with /UPDATE ($UpdateMode = 1):
 ; then both steps are skipped, so an update never touches the user's cables or sound devices.
 

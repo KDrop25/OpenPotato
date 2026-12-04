@@ -92,9 +92,10 @@ pub fn system(cables: &[Cable], role: &str) -> Option<Cable> {
         .cloned()
 }
 
-/// `OpenPotato.exe --install-system` (the installer runs it): create the Desktop and Mic cables
-/// if missing (one admin prompt) and make them Windows' default playback and recording.
-/// Without the driver this reports and stops; the app's setup explains what to do.
+/// `OpenPotato.exe --install-system` (the installer runs it): install the bundled cable driver
+/// if needed, create the Desktop and Mic cables if missing (one admin prompt for both) and make
+/// them Windows' default playback and recording. With test mode off this stops quietly; the
+/// app explains what to do.
 pub fn install_system() -> i32 {
     let have = list();
     let missing: Vec<String> = ["Desktop", "Mic"]
@@ -103,7 +104,14 @@ pub fn install_system() -> i32 {
         .map(String::from)
         .collect();
     if !missing.is_empty() {
-        if let Err(m) = create(&missing) {
+        let inf = crate::driver::bundled(&crate::driver::exe_dir());
+        let made = match inf {
+            Some(inf) if crate::driver::test_mode() && !crate::driver::installed() => {
+                install_driver(&inf, &missing).map(drop)
+            }
+            _ => create(&missing).map(drop),
+        };
+        if let Err(m) = made {
             eprintln!("OpenPotato devices not created: {m}");
             return 0; // not fatal for the install
         }
@@ -123,11 +131,17 @@ pub fn install_system() -> i32 {
 }
 
 /// `OpenPotato.exe --uninstall-system` (the uninstaller runs it): put the user's previous
-/// defaults back and remove every OpenPotato cable (one admin prompt).
+/// defaults back and remove every OpenPotato cable and the cable driver (one admin prompt).
 pub fn uninstall_system() -> i32 {
     let restored = crate::defaults::restore_all();
     let ids: Vec<String> = list().into_iter().map(|c| c.instance).collect();
-    let removed = ids.is_empty() || remove(&ids).is_ok();
+    let removed = if crate::driver::installed() {
+        let mut args = vec!["remove-driver".to_string()];
+        args.extend(ids);
+        elevated(&args).is_ok()
+    } else {
+        ids.is_empty() || remove(&ids).is_ok()
+    };
     i32::from(restored != 0 || !removed)
 }
 
@@ -177,7 +191,7 @@ fn create_device(name: &str) -> Res<String> {
         let mut len = 0u32;
         SetupDiGetDeviceInstanceIdW(set.0, &info, Some(&mut buf), Some(&mut len)).map_err(e)?;
         let instance = String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize]);
-        // Best driver from the driver store (installed once by tools\install-driver.ps1).
+        // Best driver from the driver store (the installer or Settings put it there).
         if let Err(err) = DiInstallDevice(None, set.0, &info, None, DIINSTALLDEVICE_FLAGS(0), None)
         {
             let _ = DiUninstallDevice(HWND::default(), set.0, &info, 0, None);
@@ -388,7 +402,7 @@ fn wait_endpoints(instance: &str, name: &str) -> Res<Cable> {
 
 // --- Elevation ---
 
-/// Entry point for `OpenPotato.exe --cable <create|remove> --out <file> <args...>` (run
+/// Entry point for `OpenPotato.exe --cable <verb> --out <file> <args...>` (run
 /// elevated). Writes `{"ok": [...]}` or `{"error": "..."}` to the out file.
 pub fn cli(args: &[String]) -> i32 {
     let out = args
@@ -403,17 +417,10 @@ pub fn cli(args: &[String]) -> i32 {
         .collect();
     com();
     let result: Res<serde_json::Value> = match rest.first().map(|s| s.as_str()) {
-        Some("create") => {
-            // Windows makes a new audio device the default by itself; a cable must never take
-            // over PC sound, so whatever the defaults were is put back afterwards.
-            let before = crate::defaults::snapshot();
-            let made = rest[1..]
-                .iter()
-                .map(|n| create_device(n).and_then(|id| wait_endpoints(&id, n)))
-                .collect::<Res<Vec<Cable>>>();
-            std::thread::sleep(Duration::from_millis(500)); // Windows switches a moment later
-            let _ = crate::defaults::put_back(&before);
-            made.map(|v| serde_json::json!(v))
+        Some("create") => create_all(&rest[1..]),
+        // Install the driver package, then create any cables named after it (same prompt).
+        Some("install-driver") if rest.len() >= 2 => {
+            crate::driver::install(rest[1]).and_then(|_| create_all(&rest[2..]))
         }
         Some("rename") if rest.len() == 3 => {
             rename_device(rest[1], rest[2]).map(|c| serde_json::json!([c]))
@@ -423,8 +430,15 @@ pub fn cli(args: &[String]) -> i32 {
             .map(|id| remove_device(id))
             .collect::<Res<Vec<()>>>()
             .map(|_| serde_json::json!([])),
+        // Remove these cables, then the driver package.
+        Some("remove-driver") => rest[1..]
+            .iter()
+            .try_for_each(|id| remove_device(id))
+            .and_then(|_| crate::driver::remove())
+            .map(|_| serde_json::json!([])),
         _ => Err(
-            "usage: --cable create <name>... | rename <instance> <name> | remove <instance>..."
+            "usage: --cable create <name>... | rename <instance> <name> | \
+             remove <instance>... | install-driver <inf> [<name>...] | remove-driver <instance>..."
                 .into(),
         ),
     };
@@ -436,6 +450,23 @@ pub fn cli(args: &[String]) -> i32 {
         let _ = std::fs::write(path, body.to_string());
     }
     i32::from(result.is_err())
+}
+
+/// (Elevated) create cables named `names`.
+fn create_all(names: &[&String]) -> Res<serde_json::Value> {
+    if names.is_empty() {
+        return Ok(serde_json::json!([]));
+    }
+    // Windows makes a new audio device the default by itself; a cable must never take over PC
+    // sound, so whatever the defaults were is put back afterwards.
+    let before = crate::defaults::snapshot();
+    let made = names
+        .iter()
+        .map(|n| create_device(n).and_then(|id| wait_endpoints(&id, n)))
+        .collect::<Res<Vec<Cable>>>();
+    std::thread::sleep(Duration::from_millis(500)); // Windows switches a moment later
+    let _ = crate::defaults::put_back(&before);
+    made.map(|v| serde_json::json!(v))
 }
 
 /// Run this exe elevated with `args` (one Windows admin prompt) and return its JSON result.
@@ -499,6 +530,13 @@ pub fn create(names: &[String]) -> Res<Vec<Cable>> {
         .map(|(n, _)| n.clone())
         .collect();
     if !missing.is_empty() {
+        // Without a loadable driver the prompt would be for nothing; the UI guides instead.
+        if !crate::driver::installed() {
+            return Err("the OpenPotato cable driver is not installed".into());
+        }
+        if !crate::driver::test_mode() {
+            return Err(crate::driver::TEST_MODE_OFF.into());
+        }
         let mut args = vec!["create".to_string()];
         args.extend(missing);
         let made: Vec<Cable> =
@@ -511,6 +549,13 @@ pub fn create(names: &[String]) -> Res<Vec<Cable>> {
     out.into_iter()
         .map(|c| c.ok_or_else(|| "a cable was not created".to_string()))
         .collect()
+}
+
+/// Install the driver package from `inf` and create cables named `names` (one admin prompt).
+pub fn install_driver(inf: &std::path::Path, names: &[String]) -> Res<Vec<Cable>> {
+    let mut args = vec!["install-driver".to_string(), inf.to_string_lossy().into()];
+    args.extend(names.iter().cloned());
+    serde_json::from_value(elevated(&args)?).map_err(|e| e.to_string())
 }
 
 pub fn rename(instance: &str, name: &str) -> Res<Cable> {

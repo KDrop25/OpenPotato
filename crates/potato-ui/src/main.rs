@@ -18,6 +18,8 @@ mod cables;
 mod defaults;
 mod discover;
 #[cfg(windows)]
+mod driver;
+#[cfg(windows)]
 mod firewall;
 #[cfg(windows)]
 mod media;
@@ -424,6 +426,31 @@ fn remove_cable(instance: String) -> Cmd<()> {
     cables::remove(&[instance])
 }
 
+/// Whether the cable driver is installed and whether Windows can load it (no admin).
+#[cfg(windows)]
+#[tauri::command(async)]
+fn driver_status(app: tauri::AppHandle) -> driver::Status {
+    driver::status(&resources(&app))
+}
+
+/// Install the shipped cable driver (one admin prompt, then Windows' own driver prompt).
+#[cfg(windows)]
+#[tauri::command(async)]
+fn install_driver(app: tauri::AppHandle) -> Cmd<()> {
+    let inf = driver::bundled(&resources(&app))
+        .ok_or("the cable driver files are missing; reinstall OpenPotato")?;
+    cables::install_driver(&inf, &[]).map(drop)
+}
+
+/// Bundled resources (the `driver` folder), in dev builds too.
+#[cfg(windows)]
+fn resources(app: &tauri::AppHandle) -> std::path::PathBuf {
+    use tauri::Manager;
+    app.path()
+        .resource_dir()
+        .unwrap_or_else(|_| driver::exe_dir())
+}
+
 #[cfg(windows)]
 #[tauri::command(async)]
 fn list_op_cables() -> Vec<cables::Cable> {
@@ -739,6 +766,10 @@ fn main() {
             create_cables,
             #[cfg(windows)]
             list_op_cables,
+            #[cfg(windows)]
+            driver_status,
+            #[cfg(windows)]
+            install_driver,
             #[cfg(windows)]
             set_default_playback,
             #[cfg(windows)]

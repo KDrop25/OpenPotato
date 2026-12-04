@@ -103,11 +103,13 @@ fn qr(url: &str) -> Result<String, String> {
 }
 
 /// `bind`: adapter address to serve on (0.0.0.0 = all; the QR code then shows the default one).
+/// `keep`: the token from last time, so saved links (phones, other PCs) keep working.
 pub fn start(
     bind: IpAddr,
     port: u16,
     published: Arc<Mutex<Value>>,
     events: Arc<Events>,
+    keep: Option<&str>,
 ) -> Result<Remote, String> {
     let ip = match bind.is_unspecified() {
         true => {
@@ -117,7 +119,10 @@ pub fn start(
     };
     let server = Server::http((bind, port))
         .map_err(|e| format!("cannot listen on port {port} (another app may use it): {e}"))?;
-    let tok = token()?;
+    let tok = match keep {
+        Some(t) if t.len() == 32 && t.bytes().all(|c| c.is_ascii_hexdigit()) => t.to_string(),
+        _ => token()?,
+    };
     let url = format!("http://{ip}:{port}/?t={tok}");
     let running = Arc::new(AtomicBool::new(true));
     let clients = Arc::new(Mutex::new(HashMap::new()));
@@ -304,10 +309,11 @@ mod tests {
             port,
             published,
             events.clone(),
+            Some(&"ab".repeat(16)),
         )
         .unwrap();
         let tok = r.url.split("t=").nth(1).unwrap().to_string();
-        assert_eq!(tok.len(), 32);
+        assert_eq!(tok, "ab".repeat(16), "a saved token is kept");
         assert!(r.qr_svg.contains("<svg viewBox=\"0 0 "));
 
         assert_eq!(call(port, "GET", "/", None, "").0, 200);

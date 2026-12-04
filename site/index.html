@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPotato: free, open-source audio mixer for Windows</title>
+<meta name="description" content="OpenPotato is a free, open-source virtual audio mixer for Windows 10 and 11. Mix microphones, apps, music and PC sound, and send them to speakers, headphones, calls, streams or other PCs.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0e1013" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2f4f5" media="(prefers-color-scheme: light)">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icon-128.png">
+<link rel="stylesheet" href="assets/style.css">
+<script>
+  // Hide pre-animation states only when motion will actually run; undo if main.js never starts.
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.documentElement.classList.add('js-motion');
+    setTimeout(function () { if (!window.__motion) document.documentElement.classList.remove('js-motion'); }, 4000);
+  }
+</script>
+<script defer src="assets/vendor/gsap.min.js"></script>
+<script defer src="assets/vendor/ScrollTrigger.min.js"></script>
+<script defer src="assets/vendor/lenis.min.js"></script>
+<script type="module" src="assets/main.js"></script>
+<meta property="og:type" content="website">
+<meta property="og:title" content="OpenPotato: free, open-source audio mixer for Windows">
+<meta property="og:description" content="Mix microphones, apps, music and PC sound, and send them to speakers, headphones, calls, streams or other PCs.">
+<meta property="og:image" content="assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The OpenPotato window in Easy mode, with inputs on the left and outputs on the right.">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="#top" aria-label="OpenPotato home">
+      <img src="assets/favicon.svg" alt="" width="28" height="28">
+      <span>OpenPotato</span>
+    </a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#faq">FAQ</a></li>
+        <li><a class="gh" href="https://github.com/KDrop25/OpenPotato">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+<canvas class="hero-gl" aria-hidden="true"></canvas>
+
+<section class="hero wrap" id="top" aria-labelledby="hero-title">
+  <div class="hero-copy">
+    <p class="version" data-intro>Version 0.1.0, an early release</p>
+    <h1 id="hero-title"><span class="line"><span>Mix every</span></span> <span class="line"><span>sound on</span></span> <span class="line"><span>your PC.</span></span></h1>
+    <p class="pitch" data-intro>OpenPotato is a free, open-source audio mixer for Windows. Bring in your mic, your apps and your music, then send each one where it should play: speakers, headphones, a call, a stream, or another PC.</p>
+    <div class="cta" data-intro>
+      <a class="btn btn-primary" href="https://github.com/KDrop25/OpenPotato/releases/latest/download/OpenPotato-setup.exe">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Download for Windows
+      </a>
+      <a class="btn btn-quiet" href="https://github.com/KDrop25/OpenPotato">View source on GitHub</a>
+    </div>
+    <p class="fine" data-intro>Free · 64-bit · Windows 10/11 · <a href="https://github.com/KDrop25/OpenPotato/releases">All releases</a></p>
+  </div>
+
+  <div class="desk" aria-hidden="true" data-intro>
+    <div class="strip"><span class="meter" style="--lv:.78"></span><span class="lbl">Mic</span></div>
+    <div class="strip"><span class="meter" style="--lv:.62"></span><span class="lbl">Desktop</span></div>
+    <div class="strip"><span class="meter" style="--lv:.5"></span><span class="lbl">Spotify</span></div>
+    <div class="strip"><span class="meter" style="--lv:.7"></span><span class="lbl">Discord</span></div>
+    <div class="strip"><span class="meter" style="--lv:.36"></span><span class="lbl">Game</span></div>
+    <div class="strip"><span class="meter" style="--lv:.55"></span><span class="lbl">LAN</span></div>
+    <div class="strip"><span class="meter" style="--lv:.18"></span><span class="lbl">In 7</span></div>
+    <div class="strip"><span class="meter" style="--lv:.08"></span><span class="lbl">In 8</span></div>
+  </div>
+
+  <div class="tilt"><figure class="shot hero-shot">
+    <img src="assets/easy-mode.webp" width="1180" height="470" alt="OpenPotato in Easy mode. Inputs on the left: a USB microphone and Desktop audio. Outputs on the right: headphones and To apps. Each has a volume slider and a Mute button.">
+  </figure></div>
+</section>
+
+<section class="flow" id="features" aria-labelledby="flow-title">
+  <div class="wrap">
+    <h2 id="flow-title">Anything in, anywhere out.</h2>
+    <p class="lede">Each input can play on any mix of outputs. Turn one up in your headphones and leave it out of the stream, or the other way round.</p>
+
+    <div class="route">
+      <div class="col">
+        <h3>In</h3>
+        <dl>
+          <dt>Microphones and line-ins</dt>
+          <dd>Any recording device Windows can see.</dd>
+          <dt>Apps</dt>
+          <dd>Add Spotify, Discord or any other app as its own input. OpenPotato gives it a virtual cable and moves the app onto it for you, so there's no digging through the Windows volume mixer.</dd>
+          <dt>Desktop audio</dt>
+          <dd>OpenPotato Desktop becomes your PC's sound device, so everything the PC plays comes through the mixer.</dd>
+          <dt>Other PCs</dt>
+          <dd>Receive VBAN-compatible audio streams from other computers on your network.</dd>
+        </dl>
+      </div>
+      <div class="wire" aria-hidden="true"><span class="pulse"></span></div>
+      <div class="col">
+        <h3>Out</h3>
+        <dl>
+          <dt>Speakers and headphones</dt>
+          <dd>Your real output devices, several at once.</dd>
+          <dt>To apps</dt>
+          <dd>OpenPotato Mic is the microphone your call, streaming and recording apps pick up. They hear exactly the mix you send them.</dd>
+          <dt>Other PCs</dt>
+          <dd>Send VBAN-compatible streams across the LAN. OpenPotato finds other OpenPotato PCs on the network for you.</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="modes" aria-labelledby="modes-title">
+  <div class="wrap modes-in">
+    <div class="modes-copy">
+      <h2 id="modes-title">Easy when you want it. Every knob when you need it.</h2>
+      <p class="mode-p mode-easy"><strong>Easy mode</strong> shows inputs on the left and outputs on the right as plain cards, in plain language. Most people never need more.</p>
+      <p class="mode-p mode-adv"><strong>The Advanced mixer</strong> gives you eight input strips, eight output buses, a routing matrix and effects. Switch between the two at any time; they share the same setup.</p>
+    </div>
+    <div class="stage">
+      <figure class="shot card card-easy">
+        <img src="assets/easy-mode.webp" width="1180" height="470" loading="lazy" decoding="async" alt="Easy mode: input cards on the left, output cards on the right.">
+        <figcaption>Easy mode. Inputs on the left, outputs on the right.</figcaption>
+      </figure>
+      <figure class="shot card card-adv">
+        <img src="assets/advanced-mixer.webp" width="728" height="690" loading="lazy" decoding="async" alt="The Advanced mixer: input strips In 1 to In 6, each with a device picker, fader, level meter, mute and solo, bass, mid and treble knobs, and buttons to route it to outputs A1 to A5 and B1 to B3.">
+        <figcaption>The Advanced mixer. Each strip has a fader, meter, tone controls and its own row of output buttons.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="more" aria-labelledby="more-title">
+  <div class="wrap">
+    <h2 id="more-title">The rest of the toolbox</h2>
+    <ul class="kit">
+      <li><h3>Effects on every channel</h3><p>Tone and EQ, a compressor and a noise gate. Give every channel a name and a colour so you can find it at a glance.</p></li>
+      <li><h3>Phone remote</h3><p>Scan a QR code and control levels and mute from your phone, as long as it's on the same network.</p></li>
+      <li><h3>Shortcuts and media keys</h3><p>Global keyboard shortcuts work even when OpenPotato is in the background. Media keys work too.</p></li>
+      <li><h3>Configs</h3><p>Save a setup for streaming and another for calls, switch between them, and export or import them to move to another PC.</p></li>
+      <li><h3>Stays out of the way</h3><p>Lives in the system tray, can start when you sign in, and updates itself.</p></li>
+      <li><h3>Open source</h3><p>Written in Rust with a Tauri interface. Dual-licensed under MIT or Apache-2.0.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="how wrap" id="how" aria-labelledby="how-title">
+  <h2 id="how-title">Up and running in three steps</h2>
+  <ol class="steps">
+    <li><h3>Install</h3><p>Download the installer and run it. OpenPotato opens in Easy mode.</p></li>
+    <li><h3>Add your mic and apps</h3><p>Pick your microphone, turn on Desktop audio, and add the apps you want to control on their own.</p></li>
+    <li><h3>Pick where it plays</h3><p>Choose your speakers or headphones, and turn on To apps for calls, streams and recordings.</p></li>
+  </ol>
+</section>
+
+<section class="vm" aria-labelledby="vm-title">
+  <div class="wrap vm-in">
+    <div class="vm-copy">
+      <h2 id="vm-title">Coming from VoiceMeeter?</h2>
+      <p>OpenPotato imports VoiceMeeter settings files. It brings over your devices, labels, routing, levels and network streams, then shows you what it found so you can check it before using it.</p>
+      <p>The imported setup lands in Settings › Configs next to your own, so you can switch back and forth while you get comfortable.</p>
+    </div>
+    <figure class="shot vm-shot">
+      <img src="assets/configs.webp" width="1180" height="800" loading="lazy" decoding="async" alt="Settings, Configs page. A list of saved setups, one marked From VoiceMeeter and one marked Saved here, with buttons to use, rename, copy, export or delete each, and buttons for Move from VoiceMeeter, Import a file and Export everything.">
+      <figcaption>Imported and saved setups live side by side in Settings › Configs.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="faq wrap" id="faq" aria-labelledby="faq-title">
+  <h2 id="faq-title">Questions</h2>
+  <div class="qa">
+    <details>
+      <summary>Is it free?</summary>
+      <p>Yes. OpenPotato is free and open source under the MIT or Apache-2.0 license, your choice.</p>
+    </details>
+    <details>
+      <summary>Which versions of Windows does it run on?</summary>
+      <p>Windows 10 and Windows 11, 64-bit (x64).</p>
+    </details>
+    <details open>
+      <summary>Do I need to change any Windows settings?</summary>
+      <p>Only for some features, for now. Per-app cables, Desktop audio and the OpenPotato Mic use the OpenPotato virtual cable driver, which is currently test-signed. Installing it needs Windows test-signing mode, which means turning Secure Boot off.</p>
+      <p class="warn"><strong>Don't turn on test-signing on a PC that runs games with kernel anti-cheat.</strong></p>
+      <p>Everything else works without the driver: real devices, effects, network audio, the phone remote and VoiceMeeter import. A signed driver is planned.</p>
+    </details>
+    <details>
+      <summary>Is it finished?</summary>
+      <p>It's an early release, version 0.1.0. If something doesn't work, please <a href="https://github.com/KDrop25/OpenPotato/issues">open an issue on GitHub</a>.</p>
+    </details>
+    <details>
+      <summary>Can I use my VoiceMeeter setup?</summary>
+      <p>Yes. Use Move from VoiceMeeter in Settings › Configs to import a VoiceMeeter settings file. You review what was imported before you switch to it.</p>
+    </details>
+  </div>
+  <div class="cta cta-end">
+    <a class="btn btn-primary" href="https://github.com/KDrop25/OpenPotato/releases/latest/download/OpenPotato-setup.exe">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Download for Windows
+    </a>
+    <p class="fine">Free · 64-bit · Windows 10/11</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="foot-brand">
+      <img src="assets/favicon.svg" alt="" width="24" height="24">
+      <span>OpenPotato 0.1.0</span>
+    </div>
+    <ul class="foot-links">
+      <li><a href="https://github.com/KDrop25/OpenPotato">Source on GitHub</a></li>
+      <li><a href="https://github.com/KDrop25/OpenPotato/releases">Releases</a></li>
+      <li><a href="https://github.com/KDrop25/OpenPotato/issues">Report a problem</a></li>
+    </ul>
+    <p class="legal">Licensed under MIT or Apache-2.0. OpenPotato is an independent project, not affiliated with VB-Audio. VoiceMeeter is a trademark of its owner.</p>
+  </div>
+</footer>
+</body>
+</html>

@@ -74,6 +74,9 @@ function hotkeysHTML() {
     <div class="row wrap"><label for="set-rate">Mixing rate</label>
       <select id="set-rate" class="input">${RATES.map(([v, t]) => `<option value="${v}"${(preset.sample_rate ?? 0) === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>
     <p class="hint">OpenPotato mixes and sends network audio at this rate. Each device keeps the highest rate Windows runs it at (Sound settings, device, Advanced) and is converted, so any choice works with any device.</p>
+    <h3 class="set-h">Window</h3>
+    <label class="switch"><span>Keep running in the tray when I close the window</span><input type="checkbox" role="switch" id="set-tray"${store.get("op.tray", true) ? " checked" : ""}></label>
+    <p class="hint">Audio keeps playing; click the OpenPotato icon near the clock to open it again, or right-click it to quit.</p>
     <h3 class="set-h">PC sound</h3>
     ${pcSound.auto === null ? "" : `<label class="switch"><span>Start OpenPotato when I sign in</span><input type="checkbox" role="switch" id="set-auto"${pcSound.auto ? " checked" : ""}></label>
     <p class="hint">While OpenPotato is your PC's sound device, PC sound only plays while it runs.</p>`}
@@ -130,7 +133,11 @@ hkBody.addEventListener("change", (e) => {
     b.target = t.value;
     if (!actionsFor(b.target).includes(b.action)) b.action = actionsFor(b.target)[0];
   } else if (d.hka) hk.binds[+d.hka].action = t.value;
-  else if (t.id === "set-rate") {
+  else if (t.id === "set-tray") {
+    store.set("op.tray", t.checked);
+    invoke("set_close_to_tray", { on: t.checked }).catch(() => {});
+    return;
+  } else if (t.id === "set-rate") {
     preset.sample_rate = +t.value;
     restartIfRunning();
     toast(`Mixing rate: ${t.selectedOptions[0].textContent}`);
@@ -232,6 +239,7 @@ async function eventLoop() {
     for (const ev of await invoke("poll_events")) {
       if (ev.kind === "hotkey") onHotkey(ev.accel);
       else if (ev.kind === "remote") onRemote(ev.action);
+      else if (ev.kind === "tray") (ev.action === "toggle" ? toggleEngine() : restartEngine());
     }
   } catch { /* backend busy; next tick */ }
   setTimeout(eventLoop, 100);

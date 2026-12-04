@@ -38,6 +38,67 @@ struct App {
     hotkeys: Arc<Mutex<HashMap<u32, String>>>,
     /// Whether this PC answers other OpenPotato PCs' discovery scans.
     discoverable: Arc<std::sync::atomic::AtomicBool>,
+    /// The close button hides the window to the tray (audio keeps running) instead of quitting.
+    close_to_tray: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Close button: hide to the tray (default) or quit.
+#[tauri::command]
+fn set_close_to_tray(app: State<App>, on: bool) {
+    app.close_to_tray
+        .store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn show_main(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Tray icon: click shows the window; the menu turns audio on/off, restarts it, or quits.
+/// Audio actions go to the UI (it owns the session), like hotkeys do.
+fn tray(app: &tauri::App, events: Arc<remote::Events>) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+    let menu = Menu::with_items(
+        app,
+        &[
+            &item("show", "Show OpenPotato")?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("toggle", "Turn audio on / off")?,
+            &item("restart", "Restart audio engine")?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("quit", "Quit OpenPotato")?,
+        ],
+    )?;
+    let mut tb = TrayIconBuilder::with_id("main")
+        .tooltip("OpenPotato")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, ev| match ev.id().as_ref() {
+            "show" => show_main(app),
+            "quit" => app.exit(0),
+            action => events.push(json!({ "kind": "tray", "action": action })),
+        })
+        .on_tray_icon_event(|t, ev| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
+                show_main(t.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tb = tb.icon(icon.clone());
+    }
+    tb.build(app)?;
+    Ok(())
 }
 
 type Cmd<T> = Result<T, String>;
@@ -334,7 +395,7 @@ mod autostart {
     pub fn set(on: bool) -> Result<(), String> {
         let ok = if on {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let cmd = format!("\"{}\"", exe.display());
+            let cmd = format!("\"{}\" --minimized", exe.display()); // start in the tray
             reg(&[
                 "add",
                 KEY,
@@ -490,8 +551,38 @@ fn main() {
             })
             .build()
     };
+    let close_to_tray = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let minimized = std::env::args().any(|a| a == "--minimized");
+    let tray_events = events.clone();
+    let hide_on_close = close_to_tray.clone();
+    let tray_close = close_to_tray.clone();
     tauri::Builder::default()
+        // Opening OpenPotato again (Start menu, autostart) shows the running one.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app)
+        }))
         .plugin(shortcut_plugin)
+        .setup(move |app| {
+            let has_tray = tray(app, tray_events)
+                .inspect_err(|e| eprintln!("no tray icon: {e}"))
+                .is_ok();
+            if !has_tray {
+                // Without a tray icon a hidden window could never come back.
+                tray_close.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            if !minimized || !has_tray {
+                show_main(app.handle());
+            }
+            Ok(())
+        })
+        .on_window_event(move |w, ev| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+                if hide_on_close.load(std::sync::atomic::Ordering::Relaxed) {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .manage(App {
             shared: Arc::new(Shared::new(Graph::default())),
@@ -501,6 +592,7 @@ fn main() {
             remote: Mutex::new(None),
             hotkeys,
             discoverable,
+            close_to_tray,
         })
         .invoke_handler(tauri::generate_handler![
             devices,
@@ -525,6 +617,7 @@ fn main() {
             adapters,
             peers,
             set_discoverable,
+            set_close_to_tray,
             #[cfg(windows)]
             create_cable,
             #[cfg(windows)]

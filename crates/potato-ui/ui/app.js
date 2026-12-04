@@ -32,7 +32,8 @@ function dbText(g) {
   const d = Math.round(200 * Math.log10(g)) / 10;
   return (d > 0 ? "+" : d < 0 ? "−" : "") + Math.abs(d).toFixed(1);
 }
-const shortDev = (n) => (n ? n.replace(/\s*\([^)]*\)\s*$/, "") || n : "");
+// Full device name: the part in brackets is what tells "Speakers (A)" from "Speakers (B)".
+const devName = (n) => n || "";
 const isVirtualDev = (n) => /cable|virtual|voicemeeter|blackhole|loopback/i.test(n);
 const stripLabel = (i) => `In ${i + 1}`;
 const label = (kind, i) => (kind === "strip" ? stripLabel(i) : BUS[i]);
@@ -142,7 +143,8 @@ function stripHTML(s, i) {
   const name = stripLabel(i);
   const shaped = Object.keys(PADS).filter((k) => padOn(s, k)).map((k) => PADS[k].label);
   const src = `<label class="vh" for="dev-in-${i}">Source for ${name}</label>
-    <select id="dev-in-${i}" class="dev${stripUsed(i) ? "" : " none"}" data-in="${i}" title="${esc(stripUsed(i) ? `${stripName(i)}${preset.inputs[i] ? ` (${preset.inputs[i]})` : ""}` : "No input")}">${stripSelectHTML(i)}</select>`;
+    <select id="dev-in-${i}" class="dev${stripUsed(i) ? "" : " none"}" data-in="${i}" title="${esc(stripUsed(i) ? `${stripName(i)}${preset.inputs[i] ? ` (${preset.inputs[i]})` : ""}` : "No input")}">${stripSelectHTML(i)}</select>
+    ${preset.inputs[i] ? `<small class="dev-full">${esc(preset.inputs[i])}</small>` : ""}`;
   return `<article class="ch strip" data-sel="strip-${i}" aria-labelledby="sn${i}">
     <div class="ch-head">
       <h3 id="sn${i}">${name}</h3>${kindBadge("strip", i)}
@@ -165,7 +167,7 @@ function stripHTML(s, i) {
     </div>
     ${miniToneHTML("strip", i)}
     <div class="routes" role="group" aria-label="${name} plays on">
-      ${BUS.map((b, k) => `<button class="tog" data-rt="${i}-${k}" aria-pressed="${s.routes[k]}" title="Send ${name} to ${b}${preset.outputs[k] ? ` (${esc(shortDev(preset.outputs[k]))})` : ""}">${b}</button>`).join("")}
+      ${BUS.map((b, k) => `<button class="tog" data-rt="${i}-${k}" aria-pressed="${s.routes[k]}" title="Send ${name} to ${b}${preset.outputs[k] ? ` (${esc(devName(preset.outputs[k]))})` : ""}">${b}</button>`).join("")}
     </div>
   </article>`;
 }
@@ -178,6 +180,7 @@ function busHTML(b, i) {
       ${fxButton("bus", i, b.eq.enabled || b.limiter.enabled)}</div>
     <label class="vh" for="dev-out-${i}">Output device for ${BUS[i]}</label>
     <select id="dev-out-${i}" class="dev${preset.outputs[i] ? "" : " none"}" data-out="${i}" title="${esc(busUsed(i) ? busName(i) : "No output device")}">${busSelectHTML(i)}</select>
+    ${preset.outputs[i] ? `<small class="dev-full">${esc(preset.outputs[i])}</small>` : ""}
     <div class="channel">
       <input class="fader v" type="range" min="${FMIN}" max="${FMAX}" step="5" value="${toFader(b.gain)}" data-gain="bus-${i}" aria-label="${BUS[i]} volume" aria-valuetext="${dbText(b.gain)} dB" title="Volume (double-click for 0 dB)">
       <div class="scale" aria-hidden="true">${scaleHTML()}</div>
@@ -340,8 +343,8 @@ function renderPresets() {
   const names = Object.keys(saved).sort((a, b) => saved[b].at - saved[a].at);
   $("#preset-list").innerHTML = names.length ? names.map((n) => {
     const p = saved[n].preset;
-    const devs = [...p.inputs, ...p.outputs].filter(Boolean).length;
-    const nets = p.vban_in.length + p.vban_out.length;
+    const devs = [...(p.inputs ?? []), ...(p.outputs ?? [])].filter(Boolean).length; // imported presets may be partial
+    const nets = (p.vban_in?.length ?? 0) + (p.vban_out?.length ?? 0);
     return `<div class="preset"><div class="meta"><strong>${esc(n)}</strong><small>${devs} device${devs === 1 ? "" : "s"} · ${nets} network stream${nets === 1 ? "" : "s"} · saved ${new Date(saved[n].at).toLocaleString()}</small></div>
       <div class="row"><button class="btn sm primary" data-load="${esc(n)}">Load</button><button class="btn sm" data-overwrite="${esc(n)}">Update</button>
       <button class="icon-btn sm" data-delete="${esc(n)}" aria-label="Delete preset ${esc(n)}" title="Delete">${icon("trash")}</button></div></div>`;
@@ -829,21 +832,57 @@ $("#save-form").addEventListener("submit", (e) => {
   toast(exists ? `Updated "${name}"` : `Saved "${name}"`);
 });
 
-$("#export").addEventListener("click", () => {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(preset, null, 2)], { type: "application/json" }));
-  a.download = "openpotato-preset.json";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+// Config file: the current setup, saved presets and app settings in one JSON file.
+async function exportConfig() {
+  const cfg = {
+    app: "OpenPotato", kind: "config", version: 1, saved: new Date().toISOString(),
+    preset, presets: store.get("op.presets", {}),
+    settings: { mode: store.get("op.mode", "easy"), hotkeys: store.get("op.hotkeys", {}), discoverable: store.get("op.net.discoverable", true) },
+  };
+  try {
+    const path = await invoke("save_file", { name: "openpotato-config.json", text: JSON.stringify(cfg, null, 2) });
+    if (path) toast(`Config saved to ${path}`);
+  } catch (e) { toast(`Could not save the config: ${e}`, { kind: "err" }); }
+}
+
+// Accepts an OpenPotato config, a bare preset (older exports) or a VoiceMeeter settings XML.
+async function importConfig(f) {
+  const text = await f.text();
+  if (/\.xml$/i.test(f.name) || text.trimStart().startsWith("<")) {
+    let r;
+    try { r = await invoke("import_voicemeeter", { xml: text }); }
+    catch (e) { toast(`${f.name}: ${e}`, { kind: "err" }); return; }
+    const [p, notes] = r;
+    if (await loadPreset(p, `Imported VoiceMeeter settings from ${f.name}`) && notes.length)
+      toast(notes.join(" "), { ms: 12000 });
+    return;
+  }
+  let c;
+  try { c = JSON.parse(text); } catch { toast(`${f.name} is not an OpenPotato config or VoiceMeeter file.`, { kind: "err" }); return; }
+  if (c?.app !== "OpenPotato" || !c.preset) return loadPreset(c, `Imported ${f.name}`);
+  if (!(await loadPreset(c.preset, `Imported ${f.name}`))) return;
+  if (c.presets && typeof c.presets === "object") {
+    const valid = Object.entries(c.presets).filter(([, v]) => v && typeof v.preset === "object" && v.preset);
+    store.set("op.presets", { ...store.get("op.presets", {}), ...Object.fromEntries(valid) }); // same names are replaced
+    renderPresets();
+  }
+  const st = c.settings ?? {};
+  if (typeof st.discoverable === "boolean") store.set("op.net.discoverable", st.discoverable); // used on next start
+  if (st.hotkeys && typeof st.hotkeys === "object") { hk = { ...hk, ...st.hotkeys }; applyHotkeys(); }
+  if (st.mode === "easy" || st.mode === "advanced") setMode(st.mode);
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-cfg]");
+  if (!b) return;
+  if (b.dataset.cfg === "export") exportConfig();
+  else $("#import-file").click();
 });
 
 $("#import-file").addEventListener("change", async (e) => {
   const f = e.target.files[0];
   e.target.value = "";
-  if (!f) return;
-  let p;
-  try { p = JSON.parse(await f.text()); } catch { toast(`${f.name} is not valid JSON.`, { kind: "err" }); return; }
-  loadPreset(p, `Imported ${f.name}`);
+  if (f) importConfig(f);
 });
 
 $("#reset").addEventListener("click", async () => {

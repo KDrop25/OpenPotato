@@ -18,6 +18,7 @@ potato-core.workspace = true
 potato-io.workspace = true
 serde.workspace = true
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-dialog = "2"
 serde_json = "1"
 tiny_http = "0.12"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }

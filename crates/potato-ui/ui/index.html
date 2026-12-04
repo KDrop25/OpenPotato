@@ -180,10 +180,10 @@
     <div id="preset-list" class="stack"></div>
     <div class="sub-head"><h3>Files</h3></div>
     <div class="row wrap">
-      <button class="btn" id="export"><svg class="i" aria-hidden="true"><use href="#i-down"/></svg><span>Export to file</span></button>
+      <button class="btn" data-cfg="export"><svg class="i" aria-hidden="true"><use href="#i-down"/></svg><span>Export config</span></button>
       <button class="btn" id="copy-json"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy as JSON</span></button>
-      <label class="btn" for="import-file"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg><span>Import from file</span></label>
-      <input type="file" id="import-file" accept=".json,application/json" class="vh">
+      <button class="btn" data-cfg="import" title="OpenPotato config (.json) or VoiceMeeter settings (.xml)"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg><span>Import config or VoiceMeeter file</span></button>
+      <input type="file" id="import-file" accept=".json,.xml,application/json,text/xml" class="vh" tabindex="-1" aria-hidden="true">
       <span class="spacer"></span>
       <button class="btn ghost" id="rerun-setup">Run first-time setup again</button>
       <button class="btn danger" id="reset">Reset to defaults</button>

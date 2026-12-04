@@ -39,21 +39,21 @@ const opCable = (name) => opCables.find((c) => c.name === name);
 const isOpEnd = (n) => opCables.some((c) => c.playback === n || c.capture === n);
 const sameExe = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
-const stripName = (i) => sMeta(i).name || (netIn(i) ? netIn(i).name || "Network stream" : shortDev(preset.inputs[i])) || stripLabel(i);
-const busName = (b) => bMeta(b).name || shortDev(preset.outputs[b]) || netOut(b)[0]?.to || BUS[b];
+const stripName = (i) => sMeta(i).name || (netIn(i) ? netIn(i).name || "Network stream" : devName(preset.inputs[i])) || stripLabel(i);
+const busName = (b) => bMeta(b).name || devName(preset.outputs[b]) || netOut(b)[0]?.to || BUS[b];
 const IN_KIND = { device: ["mic", "Microphone or device"], app: ["app", "App"], desktop: ["apps", "Everything the PC plays"], network: ["network", "Network stream"] };
 const OUT_KIND = { device: ["speaker", "Speakers or headphones"], apps: ["phone", "Calls and recording apps"], network: ["network", "Network"] };
 
 function stripSub(i) {
   const k = stripKind(i), v = netIn(i);
   if (k === "network" && v) return `From ${v.from || "any PC"} · port ${v.port}`;
-  if (k === "device" && sMeta(i).name) return shortDev(preset.inputs[i]) || "No device";
+  if (k === "device" && sMeta(i).name) return devName(preset.inputs[i]) || "No device";
   return IN_KIND[k][1];
 }
 function busSub(b) {
   const k = busKind(b);
   if (k === "network") { const to = netOut(b)[0]?.to; return !to ? "Network: no address yet" : busName(b) === to ? "Network" : `Network: ${to}`; }
-  if (k === "device" && bMeta(b).name) return shortDev(preset.outputs[b]) || "No device";
+  if (k === "device" && bMeta(b).name) return devName(preset.outputs[b]) || "No device";
   return OUT_KIND[k][1];
 }
 
@@ -265,7 +265,7 @@ function deviceStep(dir) {
   const used = dir === "in" ? preset.inputs : preset.outputs;
   dlgData.list = (dir === "in" ? devices.inputs : devices.outputs).filter((n) => !isOpEnd(n) && !used.includes(n));
   openDlg(dir === "in" ? "Add a microphone or device" : "Add speakers or headphones", `${backBtn(dir === "in" ? "add-in" : "add-out")}
-    ${dlgData.list.length ? `<div class="tiles">${dlgData.list.map((n, k) => tile(`pick-${dir}`, dir === "in" ? "mic" : "speaker", shortDev(n), n, k)).join("")}</div>`
+    ${dlgData.list.length ? `<div class="tiles">${dlgData.list.map((n, k) => tile(`pick-${dir}`, dir === "in" ? "mic" : "speaker", devName(n), "", k)).join("")}</div>`
       : `<div class="empty"><strong>Nothing new to add</strong><span>Every ${dir === "in" ? "recording" : "playback"} device is already added. Plug one in and try again.</span></div>`}`, "[data-v]");
 }
 
@@ -605,7 +605,7 @@ dlg.addEventListener("click", async (e) => {
       const n = dlgData.list[v];
       try { await releaseStrip(at); } catch (e) { return driverFail(e); }
       await change(() => (dir ? putStrip(k, n, { kind: "device" }) : putBus(k, n, { kind: "device" })), at === undefined);
-      return done(`${shortDev(n)} added`);
+      return done(`${devName(n)} added`);
     }
     case "pick-app": return addApp(dlgData.list[v]);
     case "pick-desktop": return addDesktop();

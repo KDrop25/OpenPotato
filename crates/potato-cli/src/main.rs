@@ -3,6 +3,7 @@
 //!   potato-cli cables
 //!   potato-cli preset-template > preset.json
 //!   potato-cli run preset.json
+//!   potato-cli import-voicemeeter VoiceMeeterSettings.xml > preset.json
 //!   potato-cli vban-tone <ip:port> <stream-name> [sample-rate]
 //!   potato-cli loopback-test <cable-playback-device> <cable-capture-device> [other-capture]
 use potato_core::Preset;
@@ -18,6 +19,13 @@ fn main() -> Res<()> {
         Some("cables") => println!("{}", serde_json::to_string_pretty(&find_cables(&list_devices()?))?),
         Some("preset-template") => {
             println!("{}", serde_json::to_string_pretty(&Preset::default())?)
+        }
+        Some("import-voicemeeter") => {
+            let path = args.get(2).ok_or("usage: potato-cli import-voicemeeter <settings.xml>")?;
+            let d = list_devices()?;
+            let (p, notes) = potato_core::voicemeeter::import(&fs::read_to_string(path)?, &d.inputs, &d.outputs)?;
+            notes.iter().for_each(|n| eprintln!("note: {n}"));
+            println!("{}", serde_json::to_string_pretty(&p)?);
         }
         Some("run") => {
             let path = args.get(2).ok_or("usage: potato-cli run <preset.json>")?;
@@ -61,7 +69,7 @@ fn main() -> Res<()> {
             println!("PASS");
         }
         _ => eprintln!(
-            "usage: potato-cli devices | cables | preset-template | run <file> | vban-tone <ip:port> <name> [rate] | loopback-test <play> <capture>"
+            "usage: potato-cli devices | cables | preset-template | run <file> | import-voicemeeter <xml> | vban-tone <ip:port> <name> [rate] | loopback-test <play> <capture>"
         ),
     }
     Ok(())

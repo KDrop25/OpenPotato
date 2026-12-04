@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod dsp;
+pub mod voicemeeter;
 pub use dsp::{Band, BandKind, Comp, Eq, Gate, Limiter, Modulation, Processor, Tone, Xy};
 
 /// 5 hardware + 3 virtual inputs.

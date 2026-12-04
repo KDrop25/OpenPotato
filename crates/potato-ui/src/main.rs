@@ -88,6 +88,33 @@ fn normalize(preset: Preset) -> Preset {
     preset
 }
 
+/// Read a VoiceMeeter "Save Settings" XML into a preset, matching its devices to this PC's.
+/// Returns [preset, notes on what was not carried over].
+#[tauri::command]
+fn import_voicemeeter(xml: String) -> Cmd<(Preset, Vec<String>)> {
+    let d = list_devices().map_err(err)?;
+    potato_core::voicemeeter::import(&xml, &d.inputs, &d.outputs)
+}
+
+/// Save `text` where the user picks. Async so the dialog does not block the UI thread.
+/// Returns the path, or None if the user cancelled.
+#[tauri::command]
+async fn save_file(app: tauri::AppHandle, name: String, text: String) -> Cmd<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_file_name(&name)
+        .add_filter("OpenPotato config", &["json"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(err)?;
+    std::fs::write(&path, text).map_err(err)?;
+    Ok(Some(path.display().to_string()))
+}
+
 #[tauri::command]
 fn stop(app: State<App>) -> Cmd<()> {
     *app.engine.lock().map_err(err)? = None;
@@ -452,6 +479,7 @@ fn main() {
     };
     tauri::Builder::default()
         .plugin(shortcut_plugin)
+        .plugin(tauri_plugin_dialog::init())
         .manage(App {
             shared: Arc::new(Shared::new(Graph::default())),
             engine: Mutex::new(None),
@@ -468,6 +496,8 @@ fn main() {
             stop,
             meters,
             normalize,
+            import_voicemeeter,
+            save_file,
             auto_assign_cables,
             cables,
             status,

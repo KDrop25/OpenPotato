@@ -58,14 +58,17 @@ fn set_graph(app: State<App>, graph: Graph) -> Cmd<()> {
     Ok(())
 }
 
-/// Start (or restart) the engine with this preset's devices and graph.
+/// Start (or restart) the engine with this preset's devices and graph. Devices are looked up
+/// afresh, so a restart also picks up ones plugged in since. Returns what was skipped.
 #[tauri::command]
-fn start(app: State<App>, preset: Preset) -> Cmd<()> {
+fn start(app: State<App>, preset: Preset) -> Cmd<Vec<String>> {
     *app.shared.graph.lock().map_err(err)? = preset.graph;
     let mut eng = app.engine.lock().map_err(err)?;
     *eng = None; // stop the previous session first
-    *eng = Some(Engine::start(app.shared.clone(), &preset).map_err(err)?);
-    Ok(())
+    let e = Engine::start(app.shared.clone(), &preset).map_err(err)?;
+    let warnings = e.warnings().to_vec();
+    *eng = Some(e);
+    Ok(warnings)
 }
 
 /// Assign unused virtual cables to empty virtual strips and buses. Returns [preset, filled].
@@ -263,6 +266,13 @@ fn create_cable(name: String) -> Cmd<cables::Cable> {
         .ok_or_else(|| "no cable was created".into())
 }
 
+/// Rename an OpenPotato cable's Windows device (one admin prompt). Returns its new endpoints.
+#[cfg(windows)]
+#[tauri::command(async)]
+fn rename_cable(instance: String, name: String) -> Cmd<cables::Cable> {
+    cables::rename(&instance, &name)
+}
+
 #[cfg(windows)]
 #[tauri::command(async)]
 fn remove_cable(instance: String) -> Cmd<()> {
@@ -457,6 +467,9 @@ fn main() {
         match args.first().map(String::as_str) {
             Some("--cable") => std::process::exit(cables::cli(&args[1..])),
             Some("--restore-defaults") => std::process::exit(defaults::restore_all()),
+            Some("--defaults") => std::process::exit(defaults::report()),
+            Some("--install-system") => std::process::exit(cables::install_system()),
+            Some("--uninstall-system") => std::process::exit(cables::uninstall_system()),
             _ => {}
         }
     }
@@ -516,6 +529,8 @@ fn main() {
             create_cable,
             #[cfg(windows)]
             remove_cable,
+            #[cfg(windows)]
+            rename_cable,
             #[cfg(windows)]
             list_op_cables,
             #[cfg(windows)]

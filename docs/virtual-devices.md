@@ -87,6 +87,24 @@ peak 0.0 on another).
 - Cable helpers: `OpenPotato.exe --cable create <name>... | remove <instance>...` (run elevated
   by the app itself) and `OpenPotato.exe --restore-defaults`.
 
+## System devices and per-app cables
+
+- **At install** (`OpenPotato.exe --install-system`, run by the NSIS post-install hook, one
+  admin prompt) two cables are created: **OpenPotato Desktop** becomes Windows' default playback
+  device for all roles, so everything the PC plays arrives as the *Desktop audio* input (In 6);
+  **OpenPotato Mic** becomes the default recording device, fed by the *To apps* output (B1). The
+  previous defaults are saved; uninstall (`--uninstall-system`) puts them back and removes every
+  OpenPotato cable. Without the driver the step does nothing and the app's setup explains.
+- **Per-app cables**: adding an app as an input creates "OpenPotato <app>" and moves the app onto
+  it (what VoiceMeeter users do by hand with VB-Cable C/D and the volume mixer). Windows makes a
+  newly added audio device the default by itself; the elevated helper snapshots every default
+  (playback and recording, three roles) before creating and puts back any that changed.
+- If Windows' default later stops being OpenPotato's (a new headset, a manual change), the Desktop
+  audio / To apps card shows where sound goes now, with a **Fix** button.
+- `OpenPotato.exe --defaults` (debug build, console) prints the current defaults.
+- A cable's Windows name can be changed from its card (Name and colour, "Also rename its Windows
+  device"): `--cable rename <instance> <name>`, one admin prompt; only OpenPotato cables.
+
 ## Own drivers: shipping
 
 

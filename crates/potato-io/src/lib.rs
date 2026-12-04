@@ -234,6 +234,25 @@ fn find(mut devs: impl Iterator<Item = cpal::Device>, name: &str) -> Res<cpal::D
 }
 
 /// Accept only f32 configs; returns the stream config.
+/// A device that failed to open, in words a user can act on.
+fn explain(name: &str, e: &(dyn Error + Send + Sync)) -> String {
+    let msg = e.to_string();
+    // AUDCLNT_E_DEVICE_IN_USE (0x8889000A) and AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED / BUSY.
+    let why = if msg.contains("-2004287478")
+        || msg.contains("8889000A")
+        || msg.to_lowercase().contains("in use")
+    {
+        "another app is using it in exclusive mode (VoiceMeeter or an ASIO/WASAPI-exclusive app). Close that app or pick another device".to_string()
+    } else if msg.contains("not found") || msg.contains("no device") || msg.contains("No device") {
+        "it is not connected".to_string()
+    } else if msg.contains("-2004287484") || msg.contains("88890004") {
+        "it was unplugged or disabled".to_string()
+    } else {
+        msg
+    };
+    format!("{name} was skipped: {why}.")
+}
+
 fn f32_config(sc: cpal::SupportedStreamConfig) -> Res<cpal::StreamConfig> {
     if sc.sample_format() != cpal::SampleFormat::F32 {
         return Err(format!(
@@ -265,6 +284,7 @@ pub struct Engine {
     running: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     rate: u32,
+    warnings: Vec<String>,
     net: Vec<Stat>,
     heard: Arc<Mutex<Vec<Heard>>>,
     _streams: Vec<cpal::Stream>,
@@ -280,101 +300,121 @@ impl Engine {
         let mut ins: [Option<HeapCons<f32>>; STRIPS] = array::from_fn(|_| None);
         let mut outs: [Option<HeapProd<f32>>; BUSES] = array::from_fn(|_| None);
 
-        // Open every device first: the master (first output, else first input) sets the rate.
+        // A device that cannot be opened (unplugged, or held in exclusive mode by another app)
+        // is skipped with a warning; the rest of the session still runs.
+        let mut warnings = Vec::new();
         let mut in_devs = Vec::new();
         for (i, name) in preset.inputs.iter().enumerate() {
             let Some(name) = name else { continue };
-            let dev = find(host.input_devices()?, name)?;
-            let cfg = f32_config(dev.default_input_config()?)?;
-            in_devs.push((i, dev, cfg));
+            let opened = find(host.input_devices()?, name)
+                .and_then(|d| Ok((f32_config(d.default_input_config()?)?, d)));
+            match opened {
+                Ok((cfg, dev)) => in_devs.push((i, name, dev, cfg)),
+                Err(e) => warnings.push(explain(name, &*e)),
+            }
         }
         let mut out_devs = Vec::new();
         for (b, name) in preset.outputs.iter().enumerate() {
             let Some(name) = name else { continue };
-            let dev = find(host.output_devices()?, name)?;
-            let cfg = f32_config(dev.default_output_config()?)?;
-            out_devs.push((b, dev, cfg));
+            let opened = find(host.output_devices()?, name)
+                .and_then(|d| Ok((f32_config(d.default_output_config()?)?, d)));
+            match opened {
+                Ok((cfg, dev)) => out_devs.push((b, name, dev, cfg)),
+                Err(e) => warnings.push(explain(name, &*e)),
+            }
         }
-        let master_out = out_devs.first().map(|(b, ..)| *b);
-        let master_in = if master_out.is_none() {
-            in_devs.first().map(|(i, ..)| *i)
-        } else {
-            None
-        };
-        let rate = out_devs
-            .first()
-            .or(in_devs.first())
-            .map_or(DEFAULT_RATE, |(_, _, c)| c.sample_rate);
-        let mut out_limit = [out_target(rate); BUSES];
+        // Session rate: the user's Quality choice, else the first device's own rate. Each device
+        // runs at the rate Windows gives it and is resampled to the session rate. The first
+        // device that opens (output first) is the clock: fixed ratio, the others adaptive.
+        let mut rate = (preset.sample_rate > 0).then_some(preset.sample_rate);
+        let mut clock_taken = false;
+        let mut out_limit = [out_target(DEFAULT_RATE); BUSES];
 
-        for (i, dev, cfg) in in_devs {
-            let ch = cfg.channels as usize;
-            let (mut prod, cons) = HeapRb::<f32>::new(RING).split();
-            ins[i] = Some(cons);
-            let w = waker.clone();
-            let mut rs = Resampler::<IN_CH>::new(
-                cfg.sample_rate as f64 / rate as f64,
-                in_target(rate),
-                master_in != Some(i),
-            );
-            let stream = dev.build_input_stream(
-                cfg,
-                move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                    rs.observe(prod.occupied_len() / IN_CH);
-                    for frame in data.chunks_exact(ch) {
-                        let l = frame[0];
-                        rs.push([l, *frame.get(1).unwrap_or(&l)], |f| {
-                            if prod.vacant_len() >= IN_CH {
-                                prod.push_slice(&f);
-                            }
-                        });
-                    }
-                    wake(&w);
-                },
-                |e| eprintln!("input error: {e}"),
-                None,
-            )?;
-            stream.play()?;
-            streams.push(stream);
-        }
-
-        for (b, dev, cfg) in out_devs {
+        for (b, name, dev, cfg) in out_devs {
+            let r = *rate.get_or_insert(cfg.sample_rate);
+            let master = !clock_taken;
             let ch = cfg.channels as usize;
             let (prod, mut cons) = HeapRb::<f32>::new(RING).split();
-            outs[b] = Some(prod);
-            let master = master_out == Some(b);
-            if !master {
-                // Its resampler holds it near out_target; the mixer waits on it only if stuck.
-                out_limit[b] = 2 * out_target(rate);
-            }
             let w = waker.clone();
-            let mut rs = Resampler::<OUT_CH>::new(
-                rate as f64 / cfg.sample_rate as f64,
-                out_target(rate),
-                !master,
-            );
-            let stream = dev.build_output_stream(
-                cfg,
-                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                    rs.observe(cons.occupied_len() / OUT_CH);
-                    for frame in data.chunks_exact_mut(ch) {
-                        let q = rs.pull(|| {
-                            let mut f = [0.0; OUT_CH];
-                            if cons.occupied_len() >= OUT_CH {
-                                cons.pop_slice(&mut f);
-                            }
-                            f
-                        });
-                        map_out(q, frame);
-                    }
-                    wake(&w);
-                },
-                |e| eprintln!("output error: {e}"),
-                None,
-            )?;
-            stream.play()?;
-            streams.push(stream);
+            let mut rs =
+                Resampler::<OUT_CH>::new(r as f64 / cfg.sample_rate as f64, out_target(r), !master);
+            let opened = dev
+                .build_output_stream(
+                    cfg,
+                    move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                        rs.observe(cons.occupied_len() / OUT_CH);
+                        for frame in data.chunks_exact_mut(ch) {
+                            let q = rs.pull(|| {
+                                let mut f = [0.0; OUT_CH];
+                                if cons.occupied_len() >= OUT_CH {
+                                    cons.pop_slice(&mut f);
+                                }
+                                f
+                            });
+                            map_out(q, frame);
+                        }
+                        wake(&w);
+                    },
+                    |e| eprintln!("output error: {e}"),
+                    None,
+                )
+                .map_err(|e| -> Box<dyn Error + Send + Sync> { e.into() })
+                .and_then(|st| st.play().map(|_| st).map_err(Into::into));
+            match opened {
+                Ok(st) => {
+                    streams.push(st);
+                    outs[b] = Some(prod);
+                    // A non-clock output's resampler holds it near out_target; the mixer only
+                    // waits on it if it is stuck.
+                    out_limit[b] = if master {
+                        out_target(r)
+                    } else {
+                        2 * out_target(r)
+                    };
+                    clock_taken = true;
+                }
+                Err(e) => warnings.push(explain(name, &*e)),
+            }
         }
+
+        for (i, name, dev, cfg) in in_devs {
+            let r = *rate.get_or_insert(cfg.sample_rate);
+            let master = !clock_taken;
+            let ch = cfg.channels as usize;
+            let (mut prod, cons) = HeapRb::<f32>::new(RING).split();
+            let w = waker.clone();
+            let mut rs =
+                Resampler::<IN_CH>::new(cfg.sample_rate as f64 / r as f64, in_target(r), !master);
+            let opened = dev
+                .build_input_stream(
+                    cfg,
+                    move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                        rs.observe(prod.occupied_len() / IN_CH);
+                        for frame in data.chunks_exact(ch) {
+                            let l = frame[0];
+                            rs.push([l, *frame.get(1).unwrap_or(&l)], |f| {
+                                if prod.vacant_len() >= IN_CH {
+                                    prod.push_slice(&f);
+                                }
+                            });
+                        }
+                        wake(&w);
+                    },
+                    |e| eprintln!("input error: {e}"),
+                    None,
+                )
+                .map_err(|e| -> Box<dyn Error + Send + Sync> { e.into() })
+                .and_then(|st| st.play().map(|_| st).map_err(Into::into));
+            match opened {
+                Ok(st) => {
+                    streams.push(st);
+                    ins[i] = Some(cons);
+                    clock_taken = true;
+                }
+                Err(e) => warnings.push(explain(name, &*e)),
+            }
+        }
+        let rate = rate.unwrap_or(DEFAULT_RATE);
 
         let bind = bind_addr(&preset.bind_ip)?;
 
@@ -387,14 +427,25 @@ impl Engine {
                 return Err(format!("VBAN in: strip {} out of range", v.strip + 1).into());
             }
             if ins[v.strip].is_some() {
-                return Err(format!("VBAN in: strip {} already has an input", v.strip + 1).into());
+                warnings.push(format!(
+                    "Incoming stream {:?} skipped: In {} already has a device",
+                    v.name,
+                    v.strip + 1
+                ));
+                continue;
             }
             let from = match v.from.trim() {
                 "" => None,
-                ip => Some(
-                    ip.parse::<IpAddr>()
-                        .map_err(|e| format!("VBAN in: bad sender IP {ip:?}: {e}"))?,
-                ),
+                ip => match ip.parse::<IpAddr>() {
+                    Ok(a) => Some(a),
+                    Err(_) => {
+                        warnings.push(format!(
+                            "Incoming stream {:?} skipped: bad sender IP {ip:?}",
+                            v.name
+                        ));
+                        continue;
+                    }
+                },
             };
             let (prod, cons) = HeapRb::<f32>::new(RING).split();
             ins[v.strip] = Some(cons);
@@ -410,9 +461,15 @@ impl Engine {
             ));
         }
         for (port, streams) in by_port {
-            let sock = UdpSocket::bind((bind, port)).map_err(|e| {
-                format!("VBAN in: cannot listen on UDP {port} (another app may use it): {e}")
-            })?;
+            let sock = match UdpSocket::bind((bind, port)) {
+                Ok(s) => s,
+                Err(e) => {
+                    warnings.push(format!(
+                        "Incoming streams on port {port} skipped: another app (VoiceMeeter?) is using that port ({e})"
+                    ));
+                    continue;
+                }
+            };
             sock.set_read_timeout(Some(Duration::from_millis(100)))?;
             let (running, w, heard) = (running.clone(), waker.clone(), heard.clone());
             threads.push(
@@ -484,6 +541,7 @@ impl Engine {
             running,
             threads,
             rate,
+            warnings,
             net,
             heard,
             _streams: streams,
@@ -493,6 +551,11 @@ impl Engine {
     /// The session sample rate (from the devices, or 48 kHz for a VBAN-only session).
     pub fn rate(&self) -> u32 {
         self.rate
+    }
+
+    /// What could not be opened at start (the session runs without it), in plain words.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// Live status of every VBAN stream, incoming then outgoing, in preset order.
@@ -879,6 +942,30 @@ mod tests {
     }
 
     /// Full engine, no audio devices: VBAN stream in -> strip 1 -> bus A1 -> VBAN stream out.
+    #[test]
+    fn missing_devices_and_busy_streams_are_skipped_not_fatal() {
+        let mut preset = Preset::default();
+        preset.inputs[0] = Some("No Such Microphone (OpenPotato test)".into());
+        preset.outputs[0] = Some("No Such Speakers (OpenPotato test)".into());
+        preset.sample_rate = 96_000;
+        preset.bind_ip = "127.0.0.1".into();
+        let engine = Engine::start(Arc::new(Shared::new(preset.graph)), &preset).unwrap();
+        assert_eq!(engine.rate(), 96_000, "Quality sets the session rate");
+        let w = engine.warnings();
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(
+            w[0].starts_with("No Such Microphone") && w[0].contains("skipped"),
+            "{w:?}"
+        );
+    }
+
+    #[test]
+    fn explains_exclusive_mode() {
+        let e: Box<dyn Error + Send + Sync> =
+            "Failed to initialize audio client: OS Error -2004287478".into();
+        assert!(explain("Speakers (X)", &*e).contains("exclusive mode"));
+    }
+
     #[test]
     fn engine_vban_in_to_vban_out() {
         let rx = UdpSocket::bind("127.0.0.1:0").unwrap();

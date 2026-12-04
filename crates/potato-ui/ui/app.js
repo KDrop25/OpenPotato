@@ -1026,6 +1026,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   catch { preset = withDefaults(await invoke("normalize", { preset: {} })); } // a corrupt saved session starts fresh
   try { devices = await invoke("devices"); }
   catch (e) { toast(`Could not list audio devices: ${e}`, { kind: "err" }); }
+  invoke("set_close_to_tray", { on: store.get("op.tray", true) }).catch(() => {});
   showView(store.get("op.view", "mixer"));
   setState("stopped", "Stopped");
   renderAll();

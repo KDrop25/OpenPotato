@@ -5,14 +5,20 @@
 ; app's first-run setup explains. The previous defaults are saved first.
 ; Uninstall: put those previous devices back, remove every OpenPotato cable, and remove the
 ; "start when I sign in" entry.
+; Auto-updates run the old uninstaller and the new installer with /UPDATE ($UpdateMode = 1):
+; then both steps are skipped, so an update never touches the user's cables or sound devices.
 
 !macro NSIS_HOOK_POSTINSTALL
-  IfFileExists "$INSTDIR\OpenPotato.exe" 0 +2
-    ExecWait '"$INSTDIR\OpenPotato.exe" --install-system'
+  ${If} $UpdateMode <> 1
+    IfFileExists "$INSTDIR\OpenPotato.exe" 0 +2
+      ExecWait '"$INSTDIR\OpenPotato.exe" --install-system'
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  IfFileExists "$INSTDIR\OpenPotato.exe" 0 +2
-    ExecWait '"$INSTDIR\OpenPotato.exe" --uninstall-system'
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "OpenPotato"
+  ${If} $UpdateMode <> 1
+    IfFileExists "$INSTDIR\OpenPotato.exe" 0 +2
+      ExecWait '"$INSTDIR\OpenPotato.exe" --uninstall-system'
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "OpenPotato"
+  ${EndIf}
 !macroend

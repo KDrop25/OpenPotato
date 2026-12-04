@@ -119,7 +119,8 @@ function setPaneHTML() {
         <label class="switch"><span>Keep running in the tray when I close the window</span><input type="checkbox" role="switch" id="set-tray"${store.get("op.tray", true) ? " checked" : ""}></label>
         <p class="hint">Audio keeps playing. Click the OpenPotato icon near the clock to open it again, or right-click it to quit.</p></div>
       ${pcSound.auto === null ? "" : `<div class="set-card"><label class="switch"><span>Start OpenPotato when I sign in</span><input type="checkbox" role="switch" id="set-auto"${pcSound.auto ? " checked" : ""}></label>
-        <p class="hint">Starts quietly in the tray. While OpenPotato is your PC's sound device, PC sound only plays while it runs.</p></div>`}`;
+        <p class="hint">Starts quietly in the tray. While OpenPotato is your PC's sound device, PC sound only plays while it runs.</p></div>`}
+      ${updHTML()}`;
     case "audio": return `<div class="set-card"><div class="field"><label for="set-rate">Mixing rate</label>
         <select id="set-rate" class="input">${RATES.map(([v, t]) => `<option value="${v}"${(preset.sample_rate ?? 0) === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>
         <p class="hint">OpenPotato mixes and sends network audio at this rate. Each device keeps the highest rate Windows runs it at (Sound settings, device, Advanced) and is converted, so any choice works with any device.</p></div>

@@ -47,6 +47,18 @@
         "installerHooks": "installer/hooks.nsh"
       }
     },
-    "publisher": "OpenPotato contributors"
+    "publisher": "OpenPotato contributors",
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVFMDkyNzUwNEQyRjMwQzAKUldUQU1DOU5VQ2NKN3NmYTYxYUtmQmFtSDVBa05tOGVLbTRZT3ZzenZUKzRVR1VjNk9rVnFhblQK",
+      "endpoints": [
+        "https://github.com/KDrop25/OpenPotato/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -1,0 +1,25 @@
+# Releasing OpenPotato
+
+Installed apps check `https://github.com/KDrop25/OpenPotato/releases/latest/download/latest.json`
+and offer the update. Updates must be signed with the updater key, or the apps refuse them.
+The key and its password are outside the repo, in `C:\coding\OpenPotato-private\`
+(`updater.key`, `updater.key.password`). If you lose the key, the installed apps can no longer update.
+
+1. Bump the version in **both** `Cargo.toml` (`[workspace.package] version`) and
+   `crates/potato-ui/tauri.conf.json` (`version`). Commit.
+2. Signed build, from `crates/potato-ui`:
+   ```powershell
+   $env:TAURI_SIGNING_PRIVATE_KEY = "C:\coding\OpenPotato-private\updater.key"
+   $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content C:\coding\OpenPotato-private\updater.key.password
+   npx --yes @tauri-apps/cli@2 build
+   Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+   ```
+   `target\release\bundle\nsis\` then holds `OpenPotato_X.Y.Z_x64-setup.exe` and its `.sig`.
+3. `.\tools\make-latest-json.ps1 -Version X.Y.Z -Notes "What changed"` writes `latest.json` and
+   `OpenPotato-setup.exe` (a stable-name copy for the website) next to the setup exe.
+4. Publish (the tag must be `vX.Y.Z`; latest.json points at that tag's setup exe):
+   ```powershell
+   cd target\release\bundle\nsis
+   gh release create vX.Y.Z OpenPotato_X.Y.Z_x64-setup.exe OpenPotato-setup.exe latest.json --title "OpenPotato X.Y.Z" --notes "What changed"
+   ```
+   Don't mark it as a pre-release or draft: `releases/latest` skips those, so nobody would be told.

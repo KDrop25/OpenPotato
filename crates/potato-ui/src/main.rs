@@ -22,6 +22,7 @@ mod firewall;
 #[cfg(windows)]
 mod media;
 mod remote;
+mod update;
 #[cfg(windows)]
 #[allow(non_snake_case)] // COM method names
 mod winaudio;
@@ -678,6 +679,8 @@ fn main() {
             }
         })
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Progress::default())
         .manage(App {
             shared: Arc::new(Shared::new(Graph::default())),
             engine: Mutex::new(None),
@@ -714,6 +717,10 @@ fn main() {
             peers,
             set_discoverable,
             set_close_to_tray,
+            update::app_version,
+            update::check_update,
+            update::install_update,
+            update::update_progress,
             #[cfg(windows)]
             create_cable,
             #[cfg(windows)]

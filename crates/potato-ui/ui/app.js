@@ -335,7 +335,7 @@ function renderNetwork() {
 const freeStrip = () => [5, 6, 7, 0, 1, 2, 3, 4].find((i) => !preset.inputs[i] && !netIn(i)) ?? 7;
 
 function addIn(fields = {}) {
-  preset.vban_in.push({ strip: freeStrip(), port: 6980, name: "", from: "", jitter_ms: 20, enabled: true, ...fields });
+  preset.vban_in.push({ strip: freeStrip(), port: 6980, name: "", from: "", jitter_ms: 60, enabled: true, ...fields });
   renderAll();
   restartIfRunning();
   $(`#ni${preset.vban_in.length - 1}-name`)?.focus();
@@ -552,7 +552,8 @@ function withDefaults(p) {
   const meta = (m, d) => ({ ...d, ...m });
   p.strip_meta = Array.from({ length: 8 }, (_, i) => meta(p.strip_meta?.[i], { kind: "", name: "", app_exe: "", cable_instance: "", color: "" }));
   p.bus_meta = Array.from({ length: 8 }, (_, i) => meta(p.bus_meta?.[i], { kind: "", name: "", color: "" }));
-  for (const v of p.vban_in) v.enabled ??= true;
+  // 20 ms (the old default) crackles on a busy network; 60 ms is the new default.
+  for (const v of p.vban_in) { v.enabled ??= true; if (v.jitter_ms === 20) v.jitter_ms = 60; }
   for (const v of p.vban_out) { v.enabled ??= true; v.strip ??= null; }
   return p;
 }

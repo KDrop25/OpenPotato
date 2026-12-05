@@ -416,7 +416,7 @@ async function addToApps() {
 async function addNetIn(fields, name) {
   const at = target(), i = slotFor(at);
   if (i === undefined) return full("inputs");
-  const v = { strip: i, port: 6980, name: "", from: "", jitter_ms: 20, enabled: true, ...fields };
+  const v = { strip: i, port: 6980, name: "", from: "", jitter_ms: 60, enabled: true, ...fields };
   const issue = v.from && !/^[0-9a-f.:]+$/i.test(v.from) ? "Sender must be an IP address, or empty for any." : "";
   if (issue) { if ($("#en-err")) $("#en-err").textContent = issue; else toast(issue, { kind: "err" }); return; }
   try { await releaseStrip(at); } catch (e) { return toast(`Couldn't change ${stripLabel(i)}: ${e}`, { kind: "err" }); }

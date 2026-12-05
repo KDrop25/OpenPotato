@@ -146,7 +146,7 @@ impl Default for VbanIn {
             port: potato_vban::PORT,
             name: String::new(),
             from: String::new(),
-            jitter_ms: 20,
+            jitter_ms: 60,
             enabled: true,
         }
     }
@@ -356,7 +356,7 @@ mod tests {
             r#"{"vban_in":[{"strip":5,"port":6980,"name":"a"}],"vban_out":[{"bus":5,"to":"10.0.0.2:6980","name":"b"}]}"#,
         )
         .unwrap();
-        assert_eq!((p.vban_in[0].strip, p.vban_in[0].jitter_ms), (5, 20));
+        assert_eq!((p.vban_in[0].strip, p.vban_in[0].jitter_ms), (5, 60));
         assert_eq!(
             (p.vban_out[0].format, p.vban_out[0].channels),
             (Format::Float32, 1)

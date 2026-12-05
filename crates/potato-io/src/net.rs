@@ -241,6 +241,7 @@ impl RxStream {
 
     fn take(&mut self, p: &Packet, from: SocketAddr, bytes: usize, rate: u32) {
         let now = Instant::now();
+        let gap = self.last.map_or(Duration::ZERO, |t| now - t);
         self.last = Some(now);
         let mut st = self.stat.lock().unwrap();
         st.last = Some(now);
@@ -274,9 +275,24 @@ impl RxStream {
             &mut self.primed,
             self.prefill,
         );
+        // Ran dry (a gap longer than the jitter buffer, then the buffer found nearly empty): fill
+        // it up again before playing, rather than feeding the mixer a trickle that crackles on
+        // every late packet. A short gap with a low buffer is just a fast reader, not a stall.
+        let held = Duration::from_secs_f64((prefill / IN_CH) as f64 / rate as f64);
+        if *primed
+            && gap > held.max(Duration::from_millis(5))
+            && prod.occupied_len() < BLOCK * IN_CH
+        {
+            *primed = false;
+        }
+        // Grown well past its target (the sender's clock runs a little fast, or a burst after
+        // a stall): drop blocks until it is back, so the delay stays put instead of creeping up.
+        let high = 2 * prefill.max(BLOCK * IN_CH) + 2 * BLOCK * IN_CH;
         self.reorder.push(p.counter, mono, &mut |b: &[f32]| {
             if *primed {
-                prod.push_slice(b);
+                if prod.occupied_len() + b.len() <= high {
+                    prod.push_slice(b);
+                }
             } else {
                 hold.extend_from_slice(b);
                 if hold.len() >= prefill {
@@ -425,5 +441,64 @@ mod tests {
         let (got, r) = run(&[u32::MAX, 0, 1]);
         assert_eq!(got.len(), 3);
         assert_eq!(r.lost, 0);
+    }
+
+    /// Packets of 256 stereo frames, prefill 4 blocks: plays only once primed, re-primes after
+    /// running dry, and drops blocks once well past the target.
+    #[test]
+    fn reprimes_after_running_dry_and_caps_growth() {
+        use ringbuf::HeapRb;
+        let (prod, mut cons) = HeapRb::<f32>::new(65_536).split();
+        let blk = BLOCK * IN_CH;
+        let from: SocketAddr = "192.0.2.1:6980".parse().unwrap();
+        let mut rx = RxStream::new(String::new(), None, 4 * blk, prod, new_stat("in", 0, "t"));
+        let mut c = 0;
+        let mut send = |rx: &mut RxStream| {
+            let p = Packet {
+                sample_rate: 48_000,
+                channels: 2,
+                format: Format::Float32,
+                name: "t".into(),
+                counter: c,
+                samples: vec![0.1; blk],
+            };
+            c += 1;
+            rx.take(&p, from, 0, 48_000);
+        };
+        // Reorder holds REORDER_DEPTH packets back; nothing plays before the prefill is met.
+        for _ in 0..3 {
+            send(&mut rx);
+        }
+        assert_eq!(cons.occupied_len(), 0);
+        for _ in 0..4 {
+            send(&mut rx);
+        }
+        assert!(
+            cons.occupied_len() >= 4 * blk,
+            "primed: {}",
+            cons.occupied_len()
+        );
+        // Drained while no packet came for a while (a network stall): refill before playing.
+        cons.clear();
+        rx.last = Some(Instant::now() - Duration::from_millis(200));
+        send(&mut rx);
+        assert_eq!(cons.occupied_len(), 0, "re-priming, not trickling");
+        for _ in 0..4 {
+            send(&mut rx);
+        }
+        assert!(cons.occupied_len() >= 4 * blk);
+        // Drained by a fast reader with packets still arriving on time: keep playing.
+        cons.clear();
+        send(&mut rx);
+        assert!(cons.occupied_len() > 0, "no re-prime without a stall");
+        // A burst with nobody reading: capped at twice the target plus two blocks.
+        for _ in 0..50 {
+            send(&mut rx);
+        }
+        assert!(
+            cons.occupied_len() <= 10 * blk,
+            "capped: {}",
+            cons.occupied_len()
+        );
     }
 }

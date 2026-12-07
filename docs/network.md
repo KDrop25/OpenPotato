@@ -78,7 +78,7 @@ The QR code holds `https://openpotato.vyskatech.com/rc#k=<key>&l=<lan ip:port>&t
 - **No app**: the browser opens `/rc` (the same `crates/potato-ui/remote/index.html`, copied there
   by the Website workflow). An HTTPS page can't call `http://192.168…` (mixed content, Chrome's
   local network checks), so it talks to the PC through the relay (`relay/`, a Cloudflare Worker
-  with one Durable Object per room at `relay.openpotato.vyskatech.com`).
+  with one Durable Object per room at `openpotato-relay.vyskatech.com`).
 
 Security of the relay path (`remote.rs`, `relay/src/index.js`):
 - The PC keeps a 64-byte pairing secret. Phones get its first 32 bytes, `k`, in the link's

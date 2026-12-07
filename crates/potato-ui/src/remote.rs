@@ -30,7 +30,7 @@ const PAGE: &str = include_str!("../remote/index.html");
 const MAX_BODY: u64 = 64 * 1024;
 /// Where the QR code points; the site serves the same page as `PAGE`.
 const SITE: &str = "https://openpotato.vyskatech.com/rc";
-pub const RELAY_HOST: &str = "relay.openpotato.vyskatech.com";
+pub const RELAY_HOST: &str = "openpotato-relay.vyskatech.com";
 /// Relay requests older or newer than this are dropped (replays, badly set clocks).
 const MAX_SKEW_MS: u64 = 5 * 60 * 1000;
 

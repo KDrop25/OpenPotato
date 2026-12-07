@@ -27,7 +27,7 @@
   <p>We don't collect, store, sell or share any personal data. There are no accounts, ads, analytics or trackers in the apps.</p>
 
   <h2>How the phone remote works</h2>
-  <p>The QR code in OpenPotato pairs your phone with your PC. On the same Wi-Fi, the Android app talks to your PC directly. Otherwise, and in the phone's browser, the phone and PC exchange messages through our relay server (relay.openpotato.vyskatech.com, run on Cloudflare).</p>
+  <p>The QR code in OpenPotato pairs your phone with your PC. On the same Wi-Fi, the Android app talks to your PC directly. Otherwise, and in the phone's browser, the phone and PC exchange messages through our relay server (openpotato-relay.vyskatech.com, run on Cloudflare).</p>
   <p>Those messages (volume levels, mute buttons, the names of the apps and the music playing on your PC) are encrypted on your phone and your PC with a key that only they have. It travels in the part of the QR code's link that browsers never send to a server. The relay passes the encrypted messages on and can't read them. It stores nothing except a one-way fingerprint of your PC's relay password, which is deleted after 30 days without use.</p>
   <p>Like any web server, the relay and this website see your IP address while connected. Our hosts (Cloudflare and GitHub Pages) may keep it briefly in their logs. We don't use it.</p>
 

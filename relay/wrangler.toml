@@ -3,7 +3,7 @@ account_id = "82ac082d060a98a57dae41105b64fb8f" # the account that holds vyskate
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = false
-routes = [{ pattern = "relay.openpotato.vyskatech.com", custom_domain = true }]
+routes = [{ pattern = "openpotato-relay.vyskatech.com", custom_domain = true }]
 
 [vars]
 # Pages allowed to open phone sockets (the app's WebView loads the same page).

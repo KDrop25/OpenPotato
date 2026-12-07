@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://relay.openpotato.vyskatech.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://openpotato-relay.vyskatech.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0e1013" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f2f0eb" media="(prefers-color-scheme: light)">
@@ -125,7 +125,7 @@ const ico = (n) => `<svg aria-hidden="true"><use href="#${n}"/></svg>`;
 // Two ways to reach the PC. Served by the PC itself (http://<lan>/?t=…): plain fetch with the token.
 // Served by openpotato.vyskatech.com/rc#k=…: through the relay, each request sealed with AES-GCM
 // under k. k stays in the #fragment and this browser; the relay only ever sees ciphertext.
-const RELAY = "wss://relay.openpotato.vyskatech.com";
+const RELAY = "wss://openpotato-relay.vyskatech.com";
 const viaRelay = location.protocol === "https:";
 const keep = (name, v) => { try { if (v) localStorage.setItem(name, v); else v = localStorage.getItem(name); } catch { /* private mode */ } return v; };
 let token = viaRelay ? null : keep("op.token", new URLSearchParams(location.search).get("t"));

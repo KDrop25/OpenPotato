@@ -267,7 +267,7 @@
   </div>
   <div class="dlg-body">
     <label class="switch"><span>Phone remote</span><input type="checkbox" role="switch" id="rm-on"></label>
-    <p class="muted">Change volumes, mute, and control music from your phone's browser. No app to install.</p>
+    <p class="muted">Change volumes, mute, and control music from your phone. Scan the code with any phone camera: it opens the OpenPotato app if you have it, otherwise the remote runs in the browser.</p>
     <div class="field"><label for="rm-port">Port</label><input id="rm-port" class="input mono" type="number" min="1024" max="65535" aria-describedby="rm-port-err"><span class="err" id="rm-port-err"></span></div>
     <div class="stack" id="rm-live" hidden>
       <p>Scan this with your phone's camera:</p>
@@ -276,7 +276,7 @@
       <p class="muted" id="rm-clients" role="status"></p>
       <p class="hint">To control this PC from another PC, paste this link there under Settings, Other PCs.</p>
     </div>
-    <p class="found">Phone and PC must be on the same Wi-Fi.</p>
+    <p class="found">Works on the same Wi-Fi, and anywhere else through OpenPotato's relay, which only passes on encrypted messages.</p>
     <div class="fw-slot"></div>
   </div>
 </dialog>

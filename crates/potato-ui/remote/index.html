@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://relay.openpotato.vyskatech.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0e1013" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f2f0eb" media="(prefers-color-scheme: light)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -85,6 +87,8 @@ input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; backgro
 input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: var(--text); border: 4px solid var(--surface); }
 .empty { margin: 0; color: var(--text-2); font-size: 15px; }
 #media .empty { padding: var(--s4); border: 1px dashed var(--line-strong); border-radius: var(--r-lg); }
+.hint-app { margin-top: var(--s3); font-size: 14px; color: var(--text-2); }
+.hint-app a { color: var(--accent); }
 .banner { margin-top: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--warn); font-size: 15px; }
 .lock { display: grid; place-items: center; min-height: 70vh; text-align: center; }
 .lock strong { font-size: 20px; }
@@ -102,6 +106,7 @@ input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius
 <header><h1>OpenPotato</h1><span class="conn" id="conn" role="status" data-s="wait"><i class="dot" aria-hidden="true"></i><span id="conn-text">Connecting…</span></span></header>
 <main class="wrap" id="app">
   <div class="banner" id="lost" hidden>Disconnected, retrying… Check that the PC is on and on the same Wi-Fi.</div>
+  <p class="hint-app" id="get-app" hidden></p>
   <button class="power" id="power" aria-pressed="false" hidden><span class="knob" aria-hidden="true"></span><span><strong id="power-text">Audio is off</strong><small>Tap to turn the mixer on or off</small></span></button>
   <section aria-labelledby="h-media"><h2 id="h-media">Now playing</h2><div class="stack" id="media"></div></section>
   <section aria-labelledby="h-in" id="sec-in" hidden><h2 id="h-in">Inputs</h2><div class="card" id="ins"></div></section>
@@ -117,14 +122,66 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const ico = (n) => `<svg aria-hidden="true"><use href="#${n}"/></svg>`;
 
-// The token comes from the QR link (?t=...) and is kept for later visits.
-let token = new URLSearchParams(location.search).get("t");
-try { if (token) localStorage.setItem("op.token", token); else token = localStorage.getItem("op.token"); } catch { /* private mode */ }
+// Two ways to reach the PC. Served by the PC itself (http://<lan>/?t=…): plain fetch with the token.
+// Served by openpotato.vyskatech.com/rc#k=…: through the relay, each request sealed with AES-GCM
+// under k. k stays in the #fragment and this browser; the relay only ever sees ciphertext.
+const RELAY = "wss://relay.openpotato.vyskatech.com";
+const viaRelay = location.protocol === "https:";
+const keep = (name, v) => { try { if (v) localStorage.setItem(name, v); else v = localStorage.getItem(name); } catch { /* private mode */ } return v; };
+let token = viaRelay ? null : keep("op.token", new URLSearchParams(location.search).get("t"));
+let pairKey = viaRelay ? keep("op.key", new URLSearchParams(location.hash.slice(1)).get("k")) : null;
+if (viaRelay && location.hash) history.replaceState(null, "", location.pathname); // keep k out of screenshots and history
 
 let state = null, locked = false, fails = 0, pollT;
 const touched = new Map(); // control id -> time of the last local change; server values wait 1.5 s
 
+const b64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const unb64 = (b) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const enc = new TextEncoder();
+let relay = null; // { ws, key, pending: Map(id -> {ok, bad}) }
+
+async function relayOpen() {
+  if (relay?.ws.readyState <= 1) return relay;
+  const raw = b64(pairKey);
+  if (raw.length !== 32) throw new Error("bad key");
+  const room = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...enc.encode("op-room"), ...raw])))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const r = { ws: new WebSocket(`${RELAY}/phone/${room}`), key, pending: new Map() };
+  const failAll = (why) => { for (const p of r.pending.values()) p.bad(new Error(why)); r.pending.clear(); };
+  r.ws.onclose = () => failAll("relay closed");
+  r.ws.onmessage = async ({ data }) => {
+    if (data.startsWith("{")) { if (!JSON.parse(data).pc) failAll("PC offline"); return; } // relay notice
+    try {
+      const b = b64(data);
+      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12), additionalData: enc.encode("res") }, key, b.slice(12));
+      const m = JSON.parse(new TextDecoder().decode(plain));
+      r.pending.get(m.id)?.ok(m);
+      r.pending.delete(m.id);
+    } catch { /* not for us */ }
+  };
+  await new Promise((ok, bad) => { r.ws.onopen = ok; r.ws.onerror = () => bad(new Error("relay unreachable")); });
+  return (relay = r);
+}
+
+async function relayApi(path, body) {
+  const r = await relayOpen();
+  const id = unb64(crypto.getRandomValues(new Uint8Array(12)));
+  const msg = enc.encode(JSON.stringify({ id, ts: Date.now(), method: body ? "POST" : "GET", path, body: body ?? null }));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode("req") }, r.key, msg));
+  const reply = new Promise((ok, bad) => {
+    r.pending.set(id, { ok, bad });
+    setTimeout(() => { if (r.pending.delete(id)) bad(new Error("timeout")); }, 5000);
+  });
+  r.ws.send(unb64(new Uint8Array([...iv, ...ct])));
+  const m = await reply;
+  if (m.code >= 300) throw new Error(`HTTP ${m.code}`);
+  return m.code === 204 ? null : m.body;
+}
+
 async function api(path, body) {
+  if (viaRelay) return relayApi(path, body);
   const r = await fetch(path, {
     method: body ? "POST" : "GET", cache: "no-store",
     headers: { "X-Token": token ?? "", ...(body ? { "Content-Type": "application/json" } : {}) },
@@ -277,7 +334,14 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 
-if (!token) lock(); else poll();
+if (viaRelay) {
+  $("#lost").textContent = "Can't reach your PC, retrying… Check that OpenPotato is running with Phone remote on. If it shows a new QR code, scan that.";
+  const ua = navigator.userAgent;
+  if (/Android/.test(ua) && !/; wv\)/.test(ua)) $("#get-app").innerHTML = 'Faster on your Wi-Fi: <a href="https://play.google.com/store/apps/details?id=dev.openpotato.remote">get the Android app</a>.';
+  else if (/iPhone|iPad/.test(ua) && !navigator.standalone) $("#get-app").textContent = "Tip: tap Share, then Add to Home Screen, to open the remote like an app.";
+  $("#get-app").hidden = !$("#get-app").textContent;
+}
+if (!(viaRelay ? pairKey : token)) lock(); else poll();
 </script>
 </body>
 </html>

@@ -1,0 +1,17 @@
+name = "openpotato-relay"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+routes = [{ pattern = "relay.openpotato.vyskatech.com", custom_domain = true }]
+
+[vars]
+# Pages allowed to open phone sockets (the app's WebView loads the same page).
+ORIGINS = "https://openpotato.vyskatech.com"
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

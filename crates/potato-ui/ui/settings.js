@@ -372,7 +372,7 @@ async function eventLoop() {
 }
 
 // ---------- Phone remote ----------
-const OFF = { running: false, url: "", qr_svg: "", clients: 0 };
+const OFF = { running: false, url: "", pair_url: "", key: "", qr_svg: "", clients: 0 };
 let remote = { enabled: false, port: 8686, ...store.get("op.remote", {}) };
 let remoteInfo = OFF;
 
@@ -391,8 +391,9 @@ async function setRemote(on) {
   try {
     if (on) {
       // Same code every time, so links saved on phones and other PCs keep working.
-      remoteInfo = await invoke("remote_start", { port: remote.port, bind: preset?.bind_ip ?? "", token: remote.token ?? null });
+      remoteInfo = await invoke("remote_start", { port: remote.port, bind: preset?.bind_ip ?? "", token: remote.token ?? null, key: remote.key ?? null });
       remote.token = new URL(remoteInfo.url).searchParams.get("t");
+      remote.key = remoteInfo.key;
     } else { await invoke("remote_stop"); remoteInfo = OFF; }
   } catch (e) {
     toast(`Phone remote: ${e}`, { kind: "err" });
@@ -447,7 +448,7 @@ $("#rm-port").addEventListener("change", (e) => {
 });
 $("#rm-copy").addEventListener("click", () => copy(remoteInfo.url, "Link"));
 $("#rm-new").addEventListener("click", () => { // revoke: old links stop working
-  remote.token = null;
+  remote.token = remote.key = null;
   invoke("remote_stop").catch(() => {}).then(() => setRemote(true)).then(() => toast("New link made. Phones and PCs with the old link must add it again."));
 });
 

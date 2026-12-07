@@ -69,6 +69,31 @@ After each mixed block (256 frames), the bus is sent from the mixer thread, spli
 packets as the 1436-byte data limit needs (float32 stereo: 179 frames per packet). A failed send
 is counted and shown; it never stops the mix.
 
+## Phone remote: QR link and relay
+
+The QR code holds `https://openpotato.vyskatech.com/rc#k=<key>&l=<lan ip:port>&t=<token>`.
+- **Android app installed**: the link is a verified App Link (`site/.well-known/assetlinks.json`),
+  so it opens the app. The app loads `http://<l>/?t=<t>` from the PC over the LAN, and falls back
+  to the `/rc` page through the relay when the PC can't be reached (other network, mobile data).
+- **No app**: the browser opens `/rc` (the same `crates/potato-ui/remote/index.html`, copied there
+  by the Website workflow). An HTTPS page can't call `http://192.168…` (mixed content, Chrome's
+  local network checks), so it talks to the PC through the relay (`relay/`, a Cloudflare Worker
+  with one Durable Object per room at `relay.openpotato.vyskatech.com`).
+
+Security of the relay path (`remote.rs`, `relay/src/index.js`):
+- The PC keeps a 64-byte pairing secret. Phones get its first 32 bytes, `k`, in the link's
+  `#fragment`, which browsers never send to a server. The room id is `SHA-256("op-room" ‖ k)`, so
+  the relay can't recover `k`.
+- Each request and reply is AES-256-GCM sealed under `k` with a random nonce and a direction tag
+  (`req`/`res`). The relay only passes ciphertext on, so it can neither read nor forge commands.
+- Requests carry an id and a timestamp. The PC drops anything more than 5 minutes off, or an id it
+  has already answered (replays).
+- The PC joins with a password derived from the whole secret, which phones never see. The room
+  keeps a hash of it from first use, so a phone can't pose as the PC.
+- "New link" in the Phone remote dialog makes a new token and secret, so every paired phone must
+  scan again.
+- The relay limits frames to 64 KiB and 8 phones per room, and caps the rate per room.
+
 ## Verification
 
 - `potato-io` test `two_engines_vban_chain_loopback`: a 600-packet stream paced in real time goes

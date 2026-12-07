@@ -39,6 +39,21 @@ class RemoteUrlTest {
         bad("not an address")
     }
 
+    @Test fun pairingLinks() {
+        val k = "A".repeat(42) + "_"
+        val link = "https://openpotato.vyskatech.com/rc#k=$k&l=192.168.1.20:8686&t=ab12"
+        assertEquals(Remote("http://192.168.1.20:8686/?t=ab12", link), parseInput(" $link "))
+        assertEquals(Remote("http://192.168.1.20:8686/?t=ab12", null), parseInput("http://192.168.1.20:8686/?t=ab12"))
+        for (s in listOf(
+            "https://openpotato.vyskatech.com/rc#l=192.168.1.20:8686&t=ab12", // no key
+            "https://openpotato.vyskatech.com/rc#k=short&l=192.168.1.20:8686&t=ab12",
+            "https://openpotato.vyskatech.com/rc#k=$k&l=8.8.8.8:80&t=ab12", // not a LAN host
+            "https://openpotato.vyskatech.com/rc#k=$k&l=192.168.1.20:8686", // no token
+            "https://evil.example/rc#k=$k&l=192.168.1.20:8686&t=ab12",
+            "http://openpotato.vyskatech.com/rc#k=$k&l=192.168.1.20:8686&t=ab12",
+        )) assertTrue(s, runCatching { parseInput(s) }.isFailure)
+    }
+
     @Test fun origins() {
         assertEquals(originOf("http://192.168.1.2/?t=a"), originOf("HTTP://192.168.1.2:80/?t=b"))
         assertTrue(originOf("http://192.168.1.2:8686/") != originOf("http://192.168.1.2:8687/"))

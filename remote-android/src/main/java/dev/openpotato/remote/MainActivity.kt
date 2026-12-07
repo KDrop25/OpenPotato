@@ -38,11 +38,13 @@ import org.json.JSONObject
 
 /** One screen: the PC list / add form, or the remote page of one PC in a WebView. */
 class MainActivity : Activity() {
-    private class Pc(var name: String, var url: String)
+    /** url: LAN address (tried first); pair: the relay page from a QR pairing link, if any. */
+    private class Pc(var name: String, var url: String, var pair: String?)
 
     private val prefs by lazy { getSharedPreferences("remote", MODE_PRIVATE) }
     private val pcs = mutableListOf<Pc>() // in the order they were added
     private var current: Pc? = null
+    private var onRelay = false // showing current's relay page because its LAN address failed
     private var loadFailed = false
     private val handler = Handler(Looper.getMainLooper())
     private val timeout = Runnable {
@@ -85,9 +87,16 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.other).setOnClickListener { showConnect() }
 
         loadPcs()
+        if (intent?.dataString != null) return submit(intent.dataString!!) // opened from the QR link
         val last = prefs.getString("last", null)
         val first = pcs.firstOrNull { originOf(it.url) == last } ?: pcs.firstOrNull()
         if (first != null) open(first) else showConnect()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.dataString?.let(::submit)
     }
 
     private fun setUpWebView() {
@@ -101,7 +110,8 @@ class MainActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
-                if (originOf(url) == current?.let { originOf(it.url) }) return false
+                val here = current?.let { if (onRelay) SITE_ORIGIN else originOf(it.url) }
+                if (originOf(url) == here) return false
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, request.url).addCategory(Intent.CATEGORY_BROWSABLE))
                 } catch (_: ActivityNotFoundException) {
@@ -135,16 +145,27 @@ class MainActivity : Activity() {
         connect.visibility = View.GONE
         web.visibility = View.VISIBLE
         showStatus("Connecting to ${pc.name}…", "", busy = true)
-        loadFailed = false
-        handler.removeCallbacks(timeout)
-        handler.postDelayed(timeout, 10_000)
-        web.loadUrl(pc.url)
+        load(pc.url, if (pc.pair != null) 4_000 else 10_000, relay = false)
         invalidateOptionsMenu()
         updateBack()
     }
 
+    private fun load(url: String, ms: Long, relay: Boolean) {
+        onRelay = relay
+        loadFailed = false
+        handler.removeCallbacks(timeout)
+        handler.postDelayed(timeout, ms)
+        web.loadUrl(url)
+    }
+
     private fun fail(reason: String) {
         if (loadFailed) return
+        // Not on the PC's network: reach it through the relay page instead.
+        val pair = current?.pair
+        if (!onRelay && pair != null) {
+            web.stopLoading()
+            return load(pair, 15_000, relay = true)
+        }
         loadFailed = true
         handler.removeCallbacks(timeout)
         showStatus(
@@ -278,15 +299,17 @@ class MainActivity : Activity() {
     }
 
     private fun submit(input: String) {
-        val url = try {
-            parseRemoteUrl(input)
+        val r = try {
+            parseInput(input)
         } catch (e: IllegalArgumentException) {
+            if (connect.visibility != View.VISIBLE) showConnect() // a bad link opened from outside
             showError(e.message.orEmpty())
             return
         }
+        val url = r.lanUrl
         // Same PC (host and port) again, e.g. with a new token: update it and keep its name.
-        val pc = pcs.firstOrNull { originOf(it.url) == originOf(url) }?.also { it.url = url }
-            ?: Pc(Uri.parse(url).host.orEmpty(), url).also(pcs::add)
+        val pc = pcs.firstOrNull { originOf(it.url) == originOf(url) }?.also { it.url = url; it.pair = r.pairUrl ?: it.pair }
+            ?: Pc(Uri.parse(url).host.orEmpty(), url, r.pairUrl).also(pcs::add)
         savePcs()
         open(pc)
     }
@@ -302,13 +325,13 @@ class MainActivity : Activity() {
         val arr = runCatching { JSONArray(prefs.getString("pcs", "[]")) }.getOrDefault(JSONArray())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            pcs += Pc(o.optString("name"), o.optString("url"))
+            pcs += Pc(o.optString("name"), o.optString("url"), o.optString("pair").ifEmpty { null })
         }
     }
 
     private fun savePcs() {
         val arr = JSONArray()
-        for (pc in pcs) arr.put(JSONObject().put("name", pc.name).put("url", pc.url))
+        for (pc in pcs) arr.put(JSONObject().put("name", pc.name).put("url", pc.url).put("pair", pc.pair ?: ""))
         prefs.edit().putString("pcs", arr.toString()).apply()
     }
 

@@ -3,7 +3,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "crates/potato-ui/remote/index.html", ".github/workflows/pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # The QR code opens /rc: the same remote page the desktop app serves, in relay mode.
+      - name: Add the phone remote page
+        run: mkdir -p site/rc && cp crates/potato-ui/remote/index.html site/rc/index.html
       # Downloads are served from the site itself (no github.com page or sign-in in the way):
       # the latest release's files go to site/download/ under stable names.
       - name: Add latest release downloads

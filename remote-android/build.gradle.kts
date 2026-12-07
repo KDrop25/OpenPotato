@@ -18,8 +18,9 @@ android {
         applicationId = "dev.openpotato.remote"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // versionCode = major * 10000 + minor * 100 + patch of versionName; Play needs it to grow.
+        versionCode = 104
+        versionName = "0.1.4"
     }
 
     signingConfigs {

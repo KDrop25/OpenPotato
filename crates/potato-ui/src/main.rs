@@ -576,9 +576,12 @@ fn poll_events(app: State<App>) -> Vec<Value> {
 // --- Phone remote ---
 
 #[derive(Serialize)]
+#[derive(Default)]
 struct RemoteStatus {
     running: bool,
     url: String,
+    pair_url: String,
+    key: String,
     qr_svg: String,
     clients: usize,
 }
@@ -588,15 +591,12 @@ fn remote_status_of(r: &Option<remote::Remote>) -> RemoteStatus {
         Some(r) => RemoteStatus {
             running: true,
             url: r.url.clone(),
+            pair_url: r.pair_url.clone(),
+            key: r.key.clone(),
             qr_svg: r.qr_svg.clone(),
             clients: r.clients(),
         },
-        None => RemoteStatus {
-            running: false,
-            url: String::new(),
-            qr_svg: String::new(),
-            clients: 0,
-        },
+        None => RemoteStatus::default(),
     }
 }
 
@@ -606,6 +606,7 @@ fn remote_start(
     port: u16,
     bind: Option<String>,
     token: Option<String>,
+    key: Option<String>,
 ) -> Cmd<RemoteStatus> {
     let ip = potato_io::bind_addr(bind.as_deref().unwrap_or("")).map_err(err)?;
     let mut r = app.remote.lock().map_err(err)?;
@@ -616,6 +617,8 @@ fn remote_start(
         app.published.clone(),
         app.events.clone(),
         token.as_deref(),
+        key.as_deref(),
+        Some(remote::RELAY_HOST),
     )?);
     Ok(remote_status_of(&r))
 }

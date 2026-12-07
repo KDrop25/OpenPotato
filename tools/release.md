@@ -2,15 +2,16 @@
 
 Installed apps check `https://github.com/KDrop25/OpenPotato/releases/latest/download/latest.json`
 and offer the update. Updates must be signed with the updater key, or the apps refuse them.
-The key and its password are outside the repo, in `C:\coding\OpenPotato-private\`
+The key and its password are outside the repo, in `D:\04 Coding\Repos\OpenPotato-private\`
+(backup: `D:\02 Work\Work\key-backups\OpenPotato-private\`, which also holds the Android key)
 (`updater.key`, `updater.key.password`). If you lose the key, the installed apps can no longer update.
 
 1. Bump the version in **both** `Cargo.toml` (`[workspace.package] version`) and
    `crates/potato-ui/tauri.conf.json` (`version`). Commit.
 2. Signed build, from `crates/potato-ui`:
    ```powershell
-   $env:TAURI_SIGNING_PRIVATE_KEY = "C:\coding\OpenPotato-private\updater.key"
-   $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content C:\coding\OpenPotato-private\updater.key.password
+   $env:TAURI_SIGNING_PRIVATE_KEY = "D:\04 Coding\Repos\OpenPotato-private\updater.key"
+   $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content "D:\04 Coding\Repos\OpenPotato-private\updater.key.password"
    npx --yes @tauri-apps/cli@2 build
    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
    ```

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.openpotato.remote",
+      "sha256_cert_fingerprints": [
+        "4D:2C:EB:E7:B8:3D:37:83:BD:A0:99:B2:49:F4:94:A1:86:52:40:A2:65:24:F3:49:19:99:B9:90:F0:C0:D0:64"
+      ]
+    }
+  }
+]

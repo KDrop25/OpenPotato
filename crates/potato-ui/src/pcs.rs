@@ -213,8 +213,8 @@ mod tests {
         let events = Arc::new(remote::Events::default());
         let published = Arc::new(Mutex::new(json!({ "running": true, "strips": [] })));
         let port = 18687; // loopback test server, like remote.rs's test
-        let r =
-            remote::start([127, 0, 0, 1].into(), port, published, events.clone(), None).unwrap();
+        let r = remote::start([127, 0, 0, 1].into(), port, published, events.clone(), None, None, None)
+            .unwrap();
         let url = r.url.clone();
 
         assert_eq!(call(&url, None).unwrap()["mixer"]["running"], true);

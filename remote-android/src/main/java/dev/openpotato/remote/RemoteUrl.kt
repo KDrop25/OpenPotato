@@ -25,6 +25,32 @@ fun parseRemoteUrl(input: String): String {
     return uri.toString()
 }
 
+const val SITE_ORIGIN = "https://openpotato.vyskatech.com:443"
+
+/** A PC as the app stores it: its LAN address and, from a QR pairing link, the relay page. */
+data class Remote(val lanUrl: String, val pairUrl: String?)
+
+/**
+ * Accepts what the QR code holds now, https://openpotato.vyskatech.com/rc#k=…&l=host:port&t=…,
+ * and the older plain LAN address. The pairing link is kept whole (the page reaches the PC
+ * through the relay with k) and its l and t give the LAN address, which is tried first.
+ */
+fun parseInput(input: String): Remote {
+    val text = input.trim()
+    val uri = runCatching { URI(text) }.getOrNull()
+    if (uri != null && uri.scheme.equals("https", true) && originOf(text) == SITE_ORIGIN && uri.path?.trimEnd('/') == "/rc") {
+        val f = uri.rawFragment.orEmpty().split('&').mapNotNull { p -> p.split('=', limit = 2).takeIf { it.size == 2 } }
+            .associate { (k, v) -> k to v }
+        val k = f["k"].orEmpty()
+        val (l, t) = f["l"].orEmpty() to f["t"].orEmpty()
+        require(k.length == 43 && k.all { it.isLetterOrDigit() || it == '-' || it == '_' } && l.isNotEmpty() && t.isNotEmpty()) {
+            "This QR code link is incomplete. Scan it again from OpenPotato's Phone remote."
+        }
+        return Remote(parseRemoteUrl("http://$l/?t=$t"), "https://openpotato.vyskatech.com/rc#k=$k&l=$l&t=$t")
+    }
+    return Remote(parseRemoteUrl(text), null)
+}
+
 /** Private IPv4 ranges, Tailscale's CGNAT range, mDNS (.local) and MagicDNS (.ts.net) names. */
 internal fun isLanHost(host: String): Boolean {
     if (host.endsWith(".local") || host.endsWith(".ts.net")) return true
@@ -40,5 +66,6 @@ internal fun isLanHost(host: String): Boolean {
 /** "http://host:port", used to match a saved PC and to keep the WebView on that PC. */
 fun originOf(url: String): String? = runCatching {
     val u = URI(url)
-    "${u.scheme.lowercase()}://${u.host.lowercase()}:${if (u.port == -1) 80 else u.port}"
+    val scheme = u.scheme.lowercase()
+    "$scheme://${u.host.lowercase()}:${if (u.port != -1) u.port else if (scheme == "https") 443 else 80}"
 }.getOrNull()

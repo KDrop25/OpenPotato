@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy: OpenPotato and OpenPotato Remote</title>
+<meta name="description" content="What OpenPotato and the OpenPotato Remote app do with your data: nothing is collected.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://openpotato.vyskatech.com/privacy/">
+<style>
+  body { margin: 0; font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: Canvas; color: CanvasText; }
+  main { max-width: 680px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 32px 0 8px; }
+  a { color: #0c7569; }
+  @media (prefers-color-scheme: dark) { a { color: #3fbfae; } }
+  .muted { opacity: .75; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Privacy</h1>
+  <p class="muted">OpenPotato (the Windows app) and OpenPotato Remote (the Android app and the remote page at openpotato.vyskatech.com/rc). Last updated 7 December 2026.</p>
+
+  <h2>In short</h2>
+  <p>We don't collect, store, sell or share any personal data. There are no accounts, ads, analytics or trackers in the apps.</p>
+
+  <h2>How the phone remote works</h2>
+  <p>The QR code in OpenPotato pairs your phone with your PC. On the same Wi-Fi, the Android app talks to your PC directly. Otherwise, and in the phone's browser, the phone and PC exchange messages through our relay server (relay.openpotato.vyskatech.com, run on Cloudflare).</p>
+  <p>Those messages (volume levels, mute buttons, the names of the apps and the music playing on your PC) are encrypted on your phone and your PC with a key that only they have. It travels in the part of the QR code's link that browsers never send to a server. The relay passes the encrypted messages on and can't read them. It stores nothing except a one-way fingerprint of your PC's relay password, which is deleted after 30 days without use.</p>
+  <p>Like any web server, the relay and this website see your IP address while connected. Our hosts (Cloudflare and GitHub Pages) may keep it briefly in their logs. We don't use it.</p>
+
+  <h2>On your phone</h2>
+  <p>The Android app saves the PCs you've added (their names, addresses and access codes) on the phone only, and leaves them out of backups. Scanning QR codes uses Google's code scanner, so the app never gets camera access. Uninstalling the app deletes everything.</p>
+
+  <h2>Updates</h2>
+  <p>The Windows app checks GitHub for new versions. GitHub sees that request like any other web request.</p>
+
+  <h2>Contact</h2>
+  <p>Questions: open an issue at <a href="https://github.com/KDrop25/OpenPotato/issues">github.com/KDrop25/OpenPotato</a>.</p>
+  <p><a href="../">Back to OpenPotato</a></p>
+</main>
+</body>
+</html>

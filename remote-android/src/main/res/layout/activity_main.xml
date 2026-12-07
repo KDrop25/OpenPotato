@@ -3,15 +3,16 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/surface"
+    android:background="@color/bg"
     android:orientation="vertical">
 
+    <!-- The website header: page colour, Barlow title, 1 dp line under it. -->
     <Toolbar
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
         android:layout_height="?android:attr/actionBarSize"
-        android:background="@color/surface"
-        android:titleTextColor="@color/text" />
+        android:background="@drawable/toolbar_bg"
+        android:titleTextAppearance="@style/Remote.ToolbarTitle" />
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -36,45 +37,43 @@
             android:padding="32dp"
             android:visibility="gone">
 
-            <ProgressBar
+            <!-- The website's segmented level meters, small: they rise while connecting. -->
+            <dev.openpotato.remote.MeterRow
                 android:id="@+id/status_progress"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginBottom="16dp"
-                android:indeterminateTint="@color/accent" />
+                android:layout_width="88dp"
+                android:layout_height="56dp"
+                android:layout_marginBottom="24dp"
+                android:importantForAccessibility="no" />
 
             <TextView
                 android:id="@+id/status_title"
+                style="@style/Remote.Title"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
                 android:accessibilityHeading="true"
                 android:gravity="center"
-                android:textColor="@color/text"
-                android:textSize="22sp"
-                android:textStyle="bold" />
+                android:textSize="30sp" />
 
             <TextView
                 android:id="@+id/status_message"
+                style="@style/Remote.Body"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:layout_marginBottom="24dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginBottom="28dp"
+                android:accessibilityLiveRegion="polite"
                 android:gravity="center"
-                android:maxWidth="420dp"
-                android:textColor="@color/text2"
-                android:textSize="16sp" />
+                android:maxWidth="420dp" />
 
             <Button
                 android:id="@+id/retry"
                 style="@style/Remote.Button"
-                android:layout_width="240dp"
+                android:layout_width="260dp"
                 android:text="Try again" />
 
             <Button
                 android:id="@+id/other"
-                style="@style/Remote.Button.Text"
-                android:layout_width="240dp"
-                android:layout_marginTop="8dp"
+                style="@style/Remote.Button.Quiet"
+                android:layout_width="260dp"
+                android:layout_marginTop="12dp"
                 android:text="Connect to another PC" />
         </LinearLayout>
 
@@ -88,13 +87,14 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:paddingHorizontal="24dp"
-                android:paddingVertical="16dp">
+                android:paddingHorizontal="20dp"
+                android:paddingTop="24dp"
+                android:paddingBottom="32dp">
 
                 <TextView
                     android:id="@+id/saved_header"
                     style="@style/Remote.Label"
-                    android:layout_marginBottom="4dp"
+                    android:layout_marginBottom="10dp"
                     android:accessibilityHeading="true"
                     android:text="Your PCs" />
 
@@ -102,27 +102,20 @@
                     android:id="@+id/saved_list"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="24dp"
+                    android:layout_marginBottom="36dp"
                     android:orientation="vertical" />
 
                 <TextView
                     android:id="@+id/add_header"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    style="@style/Remote.Title"
                     android:accessibilityHeading="true"
-                    android:text="Connect to your PC"
-                    android:textColor="@color/text"
-                    android:textSize="24sp"
-                    android:textStyle="bold" />
+                    android:text="Connect to your PC" />
 
                 <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    style="@style/Remote.Body"
+                    android:layout_marginTop="10dp"
                     android:layout_marginBottom="24dp"
-                    android:text="On your PC, open OpenPotato and choose Phone remote. Scan the QR code it shows, or type the address under it."
-                    android:textColor="@color/text2"
-                    android:textSize="16sp" />
+                    android:text="On your PC, open OpenPotato and choose Phone remote. Scan the QR code it shows, or type the address under it." />
 
                 <Button
                     android:id="@+id/scan"
@@ -132,6 +125,7 @@
                 <TextView
                     style="@style/Remote.Label"
                     android:layout_marginTop="32dp"
+                    android:layout_marginBottom="8dp"
                     android:labelFor="@+id/address"
                     android:text="Or type the address" />
 
@@ -140,14 +134,16 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:autofillHints=""
-                    android:backgroundTint="@color/accent"
+                    android:background="@drawable/field"
                     android:hint="http://192.168.1.20:8686/?t=…"
                     android:imeOptions="actionGo"
                     android:importantForAutofill="no"
                     android:inputType="textUri"
-                    android:minHeight="48dp"
+                    android:minHeight="52dp"
+                    android:paddingHorizontal="14dp"
                     android:singleLine="true"
-                    android:textColor="@color/text" />
+                    android:textColor="@color/text"
+                    android:textSize="16sp" />
 
                 <TextView
                     android:id="@+id/error"
@@ -161,8 +157,8 @@
 
                 <Button
                     android:id="@+id/go"
-                    style="@style/Remote.Button.Text"
-                    android:layout_marginTop="8dp"
+                    style="@style/Remote.Button.Quiet"
+                    android:layout_marginTop="12dp"
                     android:text="Connect" />
             </LinearLayout>
         </ScrollView>

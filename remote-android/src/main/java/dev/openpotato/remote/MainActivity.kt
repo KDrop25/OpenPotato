@@ -106,6 +106,13 @@ class MainActivity : Activity() {
             domStorageEnabled = true // the page keeps its token in localStorage
             allowFileAccess = false
             allowContentAccess = false
+            // The page has its own light and dark styles; don't let WebView invert it.
+            if (Build.VERSION.SDK_INT >= 33) isAlgorithmicDarkeningAllowed = false
+            // Android 10-12: WebView reports light unless force-dark is on; the page declares color-scheme,
+            // so WebView uses the page's own dark styles rather than inverting it.
+            else if (Build.VERSION.SDK_INT >= 29) @Suppress("DEPRECATION")
+            forceDark = if (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES) android.webkit.WebSettings.FORCE_DARK_ON
+            else android.webkit.WebSettings.FORCE_DARK_OFF
         }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -212,7 +219,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             addView(TextView(this@MainActivity).apply {
                 text = pc.name
-                textSize = 18f
+                textSize = 19f
+                typeface = resources.getFont(R.font.barlow_semibold)
                 setTextColor(getColor(R.color.text))
                 setSingleLine()
                 ellipsize = TextUtils.TruncateAt.END
@@ -221,6 +229,7 @@ class MainActivity : Activity() {
                 text = Uri.parse(pc.url).let { "${it.host}:${if (it.port == -1) 80 else it.port}" }
                 textSize = 14f
                 setTextColor(getColor(R.color.text2))
+                if (pc.pair != null) append("  ·  works away from home")
             })
         }
         val more = ImageButton(this).apply {
@@ -229,11 +238,15 @@ class MainActivity : Activity() {
             contentDescription = "Options for ${pc.name}"
             setOnClickListener { manage(pc) }
         }
+        // A website card: surface, 1 dp line, 12 dp radius, with space between cards.
         return LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = (64 * dp).toInt()
-            setPaddingRelative((12 * dp).toInt(), 0, 0, 0)
-            setBackgroundResource(attr(android.R.attr.selectableItemBackground))
+            minimumHeight = (72 * dp).toInt()
+            setPaddingRelative((16 * dp).toInt(), (10 * dp).toInt(), (4 * dp).toInt(), (10 * dp).toInt())
+            setBackgroundResource(R.drawable.card)
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = (10 * dp).toInt() }
             addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(more, LinearLayout.LayoutParams((48 * dp).toInt(), (48 * dp).toInt()))
             setOnClickListener { open(pc) }
@@ -255,6 +268,10 @@ class MainActivity : Activity() {
             setText(pc.name)
             setSingleLine()
             selectAll()
+            setBackgroundResource(R.drawable.field)
+            val p = (14 * resources.displayMetrics.density).toInt()
+            setPadding(p, p, p, p)
+            contentDescription = "PC name"
         }
         val box = LinearLayout(this).apply {
             val pad = (24 * resources.displayMetrics.density).toInt()

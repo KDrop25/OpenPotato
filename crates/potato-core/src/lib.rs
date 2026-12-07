@@ -4,7 +4,29 @@ use serde::{Deserialize, Serialize};
 
 pub mod dsp;
 pub mod voicemeeter;
-pub use dsp::{Band, BandKind, Comp, Eq, Gate, Limiter, Modulation, Processor, Tone, Xy};
+pub use dsp::{Band, BandKind, Comp, Eq, Gate, Limiter, Loudness, Modulation, Processor, Tone, Xy};
+
+/// Range of every volume a group or the UI sets, in dB. At the bottom a level is silent.
+pub const DB_MIN: f32 = -60.0;
+pub const DB_MAX: f32 = 12.0;
+
+/// dB -> linear gain, with the bottom of the range meaning silence.
+pub fn db_gain(db: f32) -> f32 {
+    if db <= DB_MIN {
+        0.0
+    } else {
+        10f32.powf(db.min(DB_MAX) / 20.0)
+    }
+}
+
+/// Linear gain -> dB in the volume range (silence = DB_MIN).
+pub fn gain_db(g: f32) -> f32 {
+    if g <= 0.0 {
+        DB_MIN
+    } else {
+        (20.0 * g.log10()).clamp(DB_MIN, DB_MAX)
+    }
+}
 
 /// 5 hardware + 3 virtual inputs.
 pub const STRIPS: usize = 8;
@@ -38,6 +60,10 @@ pub struct Strip {
     pub modulation: Modulation,
     /// Position panel: x pan left..right, y front..back.
     pub position: Xy,
+    /// Volume of each route in dB (DB_MIN..DB_MAX, 0 = unchanged): e.g. Spotify +12 dB on the
+    /// speakers only. Applies only where `routes` is on.
+    pub route_db: [f32; BUSES],
+    pub loudness: Loudness,
 }
 
 impl Default for Strip {
@@ -47,6 +73,8 @@ impl Default for Strip {
             mute: false,
             solo: false,
             routes: [false; BUSES],
+            route_db: [0.0; BUSES],
+            loudness: Loudness::default(),
             gate: Gate::default(),
             comp: Comp::default(),
             tone: Tone::default(),
@@ -65,6 +93,10 @@ pub struct Bus {
     pub eq: Eq,
     pub limiter: Limiter,
     pub tone: Tone,
+    /// Turn the limiter on by itself while anything feeding this output is boosted above
+    /// 0 dB, so a boost can't clip the speakers. The user can switch this off.
+    pub auto_limit: bool,
+    pub loudness: Loudness,
 }
 
 impl Default for Bus {
@@ -75,6 +107,8 @@ impl Default for Bus {
             eq: Eq::default(),
             limiter: Limiter::default(),
             tone: Tone::default(),
+            auto_limit: true,
+            loudness: Loudness::default(),
         }
     }
 }
@@ -106,6 +140,27 @@ pub struct Preset {
     /// Easy mode's view of each strip and bus (what it is, its name). The engine ignores it.
     pub strip_meta: [Meta; STRIPS],
     pub bus_meta: [Meta; BUSES],
+    /// Groups one shortcut or slider moves together (see `Graph::nudge`).
+    pub groups: Vec<Group>,
+}
+
+/// Something a group moves: one input's volume on one output, or a whole input or output fader.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Member {
+    Route { strip: usize, bus: usize },
+    Strip { i: usize },
+    Bus { i: usize },
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    pub members: Vec<Member>,
+    /// The group's own slider position in dB; members keep their offsets from it.
+    pub level_db: f32,
 }
 
 /// Easy mode metadata for a strip or bus: kind "device" | "app" | "desktop" | "network" |
@@ -218,6 +273,32 @@ impl Graph {
         }
     }
 
+    /// Something feeding bus `b` is turned up above 0 dB: the bus itself, or an audible input
+    /// routed to it (its fader, its route volume or its loudness boost).
+    pub fn boosted(&self, b: usize) -> bool {
+        const UNITY: f32 = 1.0001;
+        let bus = &self.buses[b];
+        if bus.mute {
+            return false;
+        }
+        let any_solo = self.strips.iter().any(|s| s.solo);
+        bus.gain > UNITY
+            || bus.loudness.enabled
+            || self.strips.iter().any(|s| {
+                s.routes[b]
+                    && !s.mute
+                    && (!any_solo || s.solo)
+                    && (s.gain > UNITY || s.route_db[b] > 0.0 || s.loudness.enabled)
+            })
+    }
+
+    /// Whether bus `b`'s limiter runs: switched on, protecting a boost (`auto_limit`), or
+    /// loudness boost on the bus.
+    pub fn limiting(&self, b: usize) -> bool {
+        let bus = &self.buses[b];
+        bus.limiter.enabled || bus.loudness.enabled || (bus.auto_limit && self.boosted(b))
+    }
+
     /// Sum audible strips into the buses they route to (strip gain, mute, solo and position
     /// applied). Bus gain, mute and clamping are left to the caller (`mix` or `dsp::Processor`).
     pub fn sum_into(&self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
@@ -232,12 +313,13 @@ impl Graph {
             }
             let ch = |c: usize| inputs.get(i * IN_CH + c).copied().unwrap_or(&[]);
             let pg = position_gains(strip.position);
+            let route: [f32; BUSES] = std::array::from_fn(|b| db_gain(strip.route_db[b].min(DB_MAX)));
             for (k, out) in outputs.iter_mut().enumerate() {
                 if !strip.routes[k / OUT_CH] {
                     continue;
                 }
                 for (c, g) in pg[k % OUT_CH].iter().enumerate() {
-                    let g = g * strip.gain;
+                    let g = g * strip.gain * route[k / OUT_CH];
                     if g != 0.0 {
                         for (o, &x) in out.iter_mut().zip(ch(c)) {
                             *o += x * g;
@@ -361,6 +443,63 @@ mod tests {
             (p.vban_out[0].format, p.vban_out[0].channels),
             (Format::Float32, 1)
         );
+    }
+
+    #[test]
+    fn route_volume_applies_per_output() {
+        let mut g = Graph::default();
+        g.strips[0].routes[0] = true;
+        g.strips[0].routes[1] = true;
+        g.strips[0].route_db[0] = 12.0;
+        g.strips[0].route_db[1] = DB_MIN;
+        let out = mix_one(&g, &[0.1]);
+        assert!((out[0][0] - 0.1 * 3.981).abs() < 1e-3, "+12 dB on A1: {}", out[0][0]);
+        assert_eq!(out[1][0], 0.0, "-60 dB is silent");
+        g.strips[0].route_db[0] = 40.0; // out of range: clamped to +12
+        assert!((mix_one(&g, &[0.1])[0][0] - 0.398).abs() < 1e-3);
+        assert_eq!((db_gain(0.0), gain_db(0.0), gain_db(1.0)), (1.0, DB_MIN, 0.0));
+    }
+
+    #[test]
+    fn auto_limit_follows_boosts_and_can_be_turned_off() {
+        let mut g = Graph::default();
+        g.strips[0].routes[0] = true;
+        assert!(!g.limiting(0), "nothing boosted");
+        g.strips[0].route_db[0] = 6.0;
+        assert!(g.boosted(0) && g.limiting(0) && !g.boosted(1));
+        g.strips[0].mute = true;
+        assert!(!g.limiting(0), "a muted boost doesn't count");
+        g.strips[0].mute = false;
+        g.buses[0].auto_limit = false;
+        assert!(g.boosted(0) && !g.limiting(0), "switched off");
+        g.buses[0].loudness.enabled = true;
+        assert!(g.limiting(0), "loudness always limits");
+    }
+
+    #[test]
+    fn groups_survive_a_save() {
+        let mut p = Preset::default();
+        p.graph.strips[2].route_db[0] = 12.0;
+        p.groups.push(Group {
+            id: "g1".into(),
+            name: "Music".into(),
+            members: vec![Member::Route { strip: 2, bus: 0 }, Member::Strip { i: 3 }, Member::Bus { i: 1 }],
+            level_db: -3.0,
+        });
+        let back: Preset = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!((&back.groups, back.graph), (&p.groups, p.graph));
+        // Saved before these fields existed: route volumes 0 dB, protection on, no groups.
+        let mut v = serde_json::to_value(&p).unwrap();
+        for s in v["graph"]["strips"].as_array_mut().unwrap() {
+            s.as_object_mut().unwrap().retain(|k, _| k != "route_db" && k != "loudness");
+        }
+        for b in v["graph"]["buses"].as_array_mut().unwrap() {
+            b.as_object_mut().unwrap().retain(|k, _| k != "auto_limit" && k != "loudness");
+        }
+        v.as_object_mut().unwrap().remove("groups");
+        let old: Preset = serde_json::from_value(v).unwrap();
+        assert!(old.groups.is_empty() && old.graph.buses.iter().all(|b| b.auto_limit));
+        assert_eq!(old.graph.strips[2].route_db, [0.0; BUSES]);
     }
 
     #[test]

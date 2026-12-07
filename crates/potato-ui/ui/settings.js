@@ -12,6 +12,13 @@ const ACTIONS = {
 };
 const actionsFor = (t) => (t === "audio" ? ["toggle"] : t === "media" ? ["play_pause", "next", "prev"]
   : t.startsWith("strip") ? ["mute", "up", "down", "solo"] : ["mute", "up", "down"]);
+const groupOf = (id) => (preset.groups ?? []).find((x) => x.id === id);
+function newGroup(name) {
+  preset.groups ??= [];
+  const grp = { id: Math.random().toString(36).slice(2, 10), name, members: [], level_db: 0 };
+  preset.groups.push(grp);
+  return grp;
+}
 
 const RATES = [[0, "Same as my devices"], [48000, "48 kHz"], [96000, "96 kHz (high quality)"], [192000, "192 kHz (highest)"]];
 let hk = { enabled: false, volKeys: false, volTarget: "bus-0", binds: [], ...store.get("op.hotkeys", {}) };
@@ -20,11 +27,12 @@ let hkErr = {}; // "bind-3" | "vol" -> validation message
 let recording = null; // index of the bind being recorded
 
 const chName = (t) => {
+  if (t.startsWith("group-")) return `Group: ${groupOf(t.slice(6))?.name ?? "(deleted)"}`;
   const [kind, i] = t.split("-");
   const dev = kind === "strip" ? stripUsed(+i) && stripName(+i) : busUsed(+i) && busName(+i);
   return `${label(kind, +i)}${dev ? ` · ${dev}` : ""}`;
 };
-const channelTargets = () => [...preset.graph.strips.map((_, i) => `strip-${i}`), ...BUS.map((_, i) => `bus-${i}`)];
+const channelTargets = () => [...(preset.groups ?? []).map((x) => `group-${x.id}`), ...preset.graph.strips.map((_, i) => `strip-${i}`), ...BUS.map((_, i) => `bus-${i}`)];
 const targetOpts = (cur, all) => (all ? ["audio", "media"] : []).concat(channelTargets()).map((t) =>
   `<option value="${t}"${t === cur ? " selected" : ""}>${esc(t === "audio" ? "Audio on/off" : t === "media" ? "Media player" : chName(t))}</option>`).join("");
 
@@ -111,8 +119,32 @@ function shortcutsHTML() {
       ${err(`bind-${k}`)}${fail(b.accel)}
     </div>`).join("")}</div>`
       : `<div class="empty"><strong>No shortcuts yet</strong><span>For example: Ctrl + Alt + M to mute your microphone from any app.</span></div>`}
-    <div class="row"><button class="btn" id="hk-add">${icon("plus")}<span>Add shortcut</span></button></div>`;
+    <div class="row"><button class="btn" id="hk-add">${icon("plus")}<span>Add shortcut</span></button></div>
+    ${groupsHTML()}`;
 }
+
+// Groups: one shortcut moves several routes and faders together. Members clamp one by one at −60/+12 dB.
+function groupsHTML() {
+  const G = preset.groups ?? [], S = usedStrips(), B = usedBuses();
+  const box = (x, key, text) => {
+    const m = parseMember(key), on = x.members.some((n) => sameMember(n, m));
+    return `<input type="checkbox" data-gm="${esc(x.id)}" data-m="${key}"${on ? " checked" : ""} aria-label="${esc(text)}">`;
+  };
+  return `<h4>Groups</h4><p class="hint">A group moves several volumes with one shortcut, for example Spotify and Discord on your speakers and headphones. Pick it as the control of a shortcut or of the volume keys. A volume in two groups moves with both.</p>
+    ${G.map((x) => {
+      const shared = x.members.filter((m) => G.some((o) => o !== x && o.members.some((n) => sameMember(n, m)))).length;
+      return `<div class="set-card"><div class="row"><label class="vh" for="gn-${esc(x.id)}">Group name</label><input class="input grow" id="gn-${esc(x.id)}" data-gname="${esc(x.id)}" value="${esc(x.name)}" maxlength="40">
+        <button class="icon-btn" data-gdel="${esc(x.id)}" aria-label="Delete group ${esc(x.name)}" title="Delete">${icon("trash")}</button></div>
+        ${S.length && B.length ? `<table class="grp-grid"><caption class="vh">Inputs on outputs in ${esc(x.name)}</caption><tr><th scope="col">Input on</th>${B.map((b) => `<th scope="col">${esc(busName(b))}</th>`).join("")}</tr>
+          ${S.map((i) => `<tr><th scope="row">${esc(stripName(i))}</th>${B.map((b) => `<td>${box(x, `r${i}-${b}`, `${stripName(i)} on ${busName(b)}`)}</td>`).join("")}</tr>`).join("")}</table>` : ""}
+        <div class="row wrap"><span class="muted">Whole faders:</span>${[...S.map((i) => [`s${i}`, stripName(i)]), ...B.map((b) => [`b${b}`, busName(b)])]
+          .map(([k, n]) => `<label class="check">${box(x, k, n)} <span>${esc(n)}</span></label>`).join("")}</div>
+        <p class="hint">${x.members.length} member${x.members.length === 1 ? "" : "s"}${shared ? `, ${shared} also in another group (changes add up)` : ""}.</p></div>`;
+    }).join("")}
+    <div class="row"><button class="btn" id="grp-add">${icon("plus")}<span>New group</span></button></div>`;
+}
+const parseMember = (k) => (k[0] === "r" ? (([s, b]) => ({ kind: "route", strip: s, bus: b }))(k.slice(1).split("-").map(Number))
+  : { kind: k[0] === "s" ? "strip" : "bus", i: +k.slice(1) });
 
 function setPaneHTML() {
   switch (setTab) {
@@ -182,6 +214,18 @@ async function applyHotkeys() {
 const hkBody = $("#hk-body");
 hkBody.addEventListener("change", (e) => {
   const t = e.target, d = t.dataset;
+  if (d.gm) {
+    const grp = groupOf(d.gm), m = parseMember(d.m);
+    grp.members = grp.members.filter((n) => !sameMember(n, m));
+    if (t.checked) grp.members.push(m);
+    save();
+    return renderHotkeys();
+  }
+  if (d.gname) {
+    groupOf(d.gname).name = t.value.trim() || groupOf(d.gname).name;
+    save();
+    return renderHotkeys();
+  }
   if (t.id === "hk-on") hk.enabled = t.checked;
   else if (t.id === "hk-vt") hk.volTarget = t.value;
   else if (t.id === "hk-vol") {
@@ -279,6 +323,21 @@ hkBody.addEventListener("click", async (e) => {
   if (t.dataset.settab) return goSetTab(t.dataset.settab);
   if (t.dataset.cfgact) return configAction(t.dataset.cfgact, t.dataset.n);
   if (t.dataset.reset !== undefined) return $("#reset").click();
+  if (t.id === "grp-add") {
+    const grp = newGroup(`Group ${(preset.groups?.length ?? 0) + 1}`);
+    save();
+    renderHotkeys();
+    return $(`#gn-${CSS.escape(grp.id)}`)?.select();
+  }
+  if (t.dataset.gdel) {
+    const id = t.dataset.gdel, target = `group-${id}`;
+    preset.groups = preset.groups.filter((x) => x.id !== id);
+    hk.binds = hk.binds.filter((b) => b.target !== target);
+    if (hk.volTarget === target) hk.volTarget = "bus-0";
+    save();
+    applyHotkeys();
+    return $("#grp-add")?.focus();
+  }
   if (t.id === "hk-add") {
     hk.binds.push({ target: "strip-0", action: "mute", accel: "" });
     recording = hk.binds.length - 1;
@@ -332,6 +391,7 @@ function setMute(kind, i, on) { if (channel(kind, i).mute !== on) toggleMute(kin
 function runAction(target, action) {
   if (target === "audio") return toggleEngine();
   if (target === "media") return invoke("media_cmd", { id: null, cmd: action }).catch((e) => toast(`Media: ${e}`, { kind: "err" }));
+  if (target.startsWith("group-")) return runGroup(target.slice(6), action);
   const [kind, n] = target.split("-");
   const i = +n;
   if (!channel(kind, i)) return;
@@ -358,6 +418,57 @@ function onRemote(a) {
   else if ((kind === "strip" || kind === "bus") && okI && what === "gain" && Number.isFinite(a.db)) {
     setLevel(kind, a.i, a.db <= -60 ? 0 : 10 ** (Math.min(12, a.db) / 20));
   } else if ((kind === "strip" || kind === "bus") && okI && what === "mute" && typeof a.on === "boolean") setMute(kind, a.i, a.on);
+  // Phone JSON is untrusted: every field is checked before it touches the mix.
+  else if (a.type === "route_gain" && okI && okIdx(a.b) && Number.isFinite(a.db)) setRouteDb(a.i, a.b, a.db);
+  else if (a.type === "route" && okI && okIdx(a.b) && typeof a.on === "boolean") setRoute(a.i, a.b, a.on);
+  else if (a.type === "group" && typeof a.id === "string" && ["up", "down", "mute", "set"].includes(a.op)) {
+    if (a.op !== "set" || Number.isFinite(a.db)) runGroup(a.id, a.op, a.db);
+  } else if (a.type === "loudness" && (a.kind === "strip" || a.kind === "bus") && okIdx(a.i) && typeof a.on === "boolean") {
+    setLoudness(a.kind, a.i, a.on, Number.isFinite(a.db) ? a.db : undefined);
+  }
+}
+
+// ---------- Route volumes, loudness and groups (math in groups.js) ----------
+function syncRouteUI(i, b) {
+  syncPressed(`[data-rt="${i}-${b}"]`, preset.graph.strips[i].routes[b]);
+  const db = preset.graph.strips[i].route_db?.[b] ?? 0;
+  for (const r of $$(`[data-rdb="${i}-${b}"]`)) if (r !== document.activeElement) r.value = db;
+  for (const o of $$(`[data-rdbo="${i}-${b}"]`)) { o.textContent = routeDbText(db); o.classList.toggle("boost", db > 0); }
+  syncLimitBadges();
+}
+function setRouteDb(i, b, db) {
+  setMemberDb(preset.graph, { kind: "route", strip: i, bus: b }, db);
+  syncRouteUI(i, b);
+  pushGraph();
+}
+function setRoute(i, b, on) {
+  preset.graph.strips[i].routes[b] = on;
+  syncRouteUI(i, b);
+  syncRoutesHint();
+  pushGraph();
+}
+function setLoudness(kind, i, on, db) {
+  const c = channel(kind, i);
+  c.loudness = { ...(c.loudness ?? { db: 6 }), enabled: on, ...(db !== undefined ? { db: Math.max(0, Math.min(12, db)) } : {}) };
+  syncLimitBadges();
+  pushGraph();
+}
+function runGroup(id, op, db) {
+  const grp = (preset.groups ?? []).find((x) => x.id === id);
+  if (!grp) return;
+  if (op === "mute") groupMute(preset.graph, grp);
+  else if (op === "set") groupSet(preset.graph, grp, db);
+  else groupNudge(preset.graph, grp, op === "up" ? STEP / 10 : -STEP / 10);
+  // Faders and route controls everywhere show the new values.
+  for (const m of grp.members.filter(validMember)) {
+    if (m.kind === "route") syncRouteUI(m.strip, m.bus);
+    else {
+      setLevel(m.kind, m.i, channel(m.kind, m.i).gain);
+      syncPressed(`[data-mute="${m.kind}-${m.i}"]`, channel(m.kind, m.i).mute);
+    }
+  }
+  syncRoutesHint();
+  pushGraph();
 }
 
 async function eventLoop() {
@@ -404,19 +515,23 @@ async function setRemote(on) {
   renderRemote();
 }
 
-const dbOf = (g) => (g <= 0 ? -60 : Math.round(200 * Math.log10(g)) / 10);
+const r1 = (v) => Math.round(v * 10) / 10;
 function mixerState() {
+  const g = preset.graph;
   const inUse = (kind, i) => (kind === "strip" ? stripUsed(i) : busUsed(i));
   const ch = (kind, i) => {
     const o = channel(kind, i);
-    return { i, label: label(kind, i), name: kind === "strip" ? stripName(i) : busName(i), db: dbOf(o.gain), mute: o.mute,
-      level: +shown[kind === "strip" ? i : 8 + i].toFixed(2) };
+    return { i, label: label(kind, i), name: kind === "strip" ? stripName(i) : busName(i), db: r1(dbOf(o.gain)), mute: o.mute,
+      level: +shown[kind === "strip" ? i : 8 + i].toFixed(2), loudness: o.loudness ?? { enabled: false, db: 6 },
+      ...(kind === "strip" ? { routes: o.routes, route_db: (o.route_db ?? Array(8).fill(0)).map(r1) }
+        : { auto_limit: o.auto_limit !== false, boosted: boosted(g, i), limiting: limiting(g, i) }) };
   };
   return {
     running,
-    strips: preset.graph.strips.map((_, i) => i).filter((i) => inUse("strip", i)).map((i) => ch("strip", i)),
+    strips: g.strips.map((_, i) => i).filter((i) => inUse("strip", i)).map((i) => ch("strip", i)),
     buses: BUS.map((_, i) => i).filter((i) => inUse("bus", i)).map((i) => ch("bus", i)),
-    names: { strips: preset.graph.strips.map((_, i) => ch("strip", i).name), buses: BUS.map((_, i) => ch("bus", i).name) },
+    names: { strips: g.strips.map((_, i) => ch("strip", i).name), buses: BUS.map((_, i) => ch("bus", i).name) },
+    groups: (preset.groups ?? []).map((x) => ({ id: x.id, name: x.name, level_db: r1(x.level_db ?? 0), muted: groupMuted(g, x) })),
   };
 }
 

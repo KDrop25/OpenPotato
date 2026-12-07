@@ -94,6 +94,9 @@ input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius
 .lock strong { font-size: 20px; }
 .lock p { color: var(--text-2); max-width: 32ch; }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; } }
+.plays { grid-column: 1 / -1; margin: 2px 0 6px; }
+.plays summary { cursor: pointer; font-size: 14px; opacity: .8; padding: 4px 0; }
+.plays .ch { padding-left: 12px; }
 </style>
 </head>
 <body>
@@ -110,6 +113,7 @@ input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius
   <button class="power" id="power" aria-pressed="false" hidden><span class="knob" aria-hidden="true"></span><span><strong id="power-text">Audio is off</strong><small>Tap to turn the mixer on or off</small></span></button>
   <section aria-labelledby="h-media"><h2 id="h-media">Now playing</h2><div class="stack" id="media"></div></section>
   <section aria-labelledby="h-in" id="sec-in" hidden><h2 id="h-in">Inputs</h2><div class="card" id="ins"></div></section>
+  <section aria-labelledby="h-grp" id="sec-grp" hidden><h2 id="h-grp">Groups</h2><div class="card" id="grps"></div></section>
   <section aria-labelledby="h-out" id="sec-out" hidden><h2 id="h-out">Outputs</h2><div class="card" id="outs"></div></section>
   <section aria-labelledby="h-apps"><h2 id="h-apps">Apps</h2><div class="card" id="apps"></div></section>
 </main>
@@ -229,7 +233,8 @@ const row = (c, min, max, step, tag) => `<div class="ch">
   <input type="range" id="${c.key}-v" min="${min}" max="${max}" step="${step}" data-k="${c.key}">
   <button class="mute" id="${c.key}-m" data-k="${c.key}" aria-label="Mute ${esc(c.name)}">Mute</button>
   <div class="lvl" aria-hidden="true"><i id="${c.key}-l"></i></div></div>`;
-const chRow = (c) => row(c, -60, 12, 0.5, c.name !== c.label ? c.label : "");
+const chRow = (c) => row(c, -60, 12, 0.5, c.name !== c.label ? c.label : "")
+  + (c.kind === "strip" ? `<details class="plays"><summary>Plays on</summary><div id="${c.key}-r"></div></details>` : "");
 const appRow = (a) => row(a, 0, 100, 1, a.music ? "Music" : "");
 
 function update(c, value, text, muted, level) {
@@ -272,6 +277,16 @@ function render(s) {
     const chans = (arr, kind) => (arr ?? []).map((c) => ({ ...c, kind, key: `${kind}${c.i}` }));
     list($("#ins"), "ins", chans(mx.strips, "strip"), chRow, chUpdate, "No inputs are in use.");
     list($("#outs"), "outs", chans(mx.buses, "bus"), chRow, chUpdate, "No outputs are in use.");
+    // Each input's volume on each output (route_db); "Mute" switches that route off.
+    for (const st of mx.strips ?? []) {
+      const box = $(`#strip${st.i}-r`), k = `r${st.i}`;
+      if (!box.firstChild) delete shapes[k]; // the input row was rebuilt
+      list(box, k, (mx.buses ?? []).map((b) => ({ key: `r${st.i}-${b.i}`, name: b.name, db: st.route_db?.[b.i] ?? 0, mute: !st.routes?.[b.i] })),
+        (c) => row(c, -60, 12, 0.5, ""), (c) => update(c, c.db, dbText, c.mute, 0), "No outputs are in use.");
+    }
+    $("#sec-grp").hidden = !mx.groups?.length;
+    list($("#grps"), "grps", (mx.groups ?? []).map((x) => ({ ...x, key: `g${x.id}` })), (c) => row(c, -60, 12, 0.5, ""),
+      (c) => update(c, c.level_db, dbText, c.muted, 0), "");
   }
   mediaItems = (s.media ?? []).slice(0, 3).map((m, k) => ({ ...m, key: `m${k}` }));
   list($("#media"), "media", mediaItems, mediaRow, mediaUpdate, "Nothing is playing.");
@@ -296,6 +311,9 @@ async function poll() {
 // ---------- Input ----------
 function target(k) {
   if (k.startsWith("a")) return { app: state?.apps?.find((a) => `a${a.pid}` === k) };
+  if (k.startsWith("g")) return { group: k.slice(1) };
+  const r = k.match(/^r(\d)-(\d)$/);
+  if (r) return { route: [+r[1], +r[2]] };
   const m = k.match(/^(strip|bus)(\d)$/);
   return m ? { kind: m[1], i: +m[2] } : {};
 }
@@ -307,6 +325,8 @@ function sendLevel(el, final) {
   if (!final && now - (lastSent.get(k) ?? 0) < 80) return; // ponytail: plain throttle; the change event sends the final value
   lastSent.set(k, now);
   if (t.app) act({ type: "app_volume", pid: t.app.pid, volume: +el.value / 100 });
+  else if (t.group) act({ type: "group", id: t.group, op: "set", db: +el.value });
+  else if (t.route) act({ type: "route_gain", i: t.route[0], b: t.route[1], db: +el.value });
   else if (t.kind) act({ type: `${t.kind}_gain`, i: t.i, db: +el.value });
 }
 document.addEventListener("input", (e) => { if (e.target.dataset.k) sendLevel(e.target, false); });
@@ -329,6 +349,8 @@ document.addEventListener("click", (e) => {
     touched.set(b.id, Date.now());
     const t = target(b.dataset.k);
     if (t.app) act({ type: "app_mute", pid: t.app.pid, muted: on });
+    else if (t.group) act({ type: "group", id: t.group, op: "mute" });
+    else if (t.route) act({ type: "route", i: t.route[0], b: t.route[1], on: !on });
     else if (t.kind) act({ type: `${t.kind}_mute`, i: t.i, on });
   }
 });

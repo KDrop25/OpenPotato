@@ -765,3 +765,19 @@ dialog[open]::backdrop { background: var(--backdrop); }
   .ec:hover { transform: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+/* Route volume, limiter badge, EQ preset, groups */
+.lim { display: inline-block; padding: 0 6px; font: 600 11px/18px var(--font); color: var(--boost-ink); border: 1px solid currentColor; border-radius: var(--r-pill); white-space: nowrap; }
+.lim.clip { color: var(--err); }
+.lim[hidden] { display: none; }
+.plays { display: grid; gap: 8px; }
+.plays-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.plays-row .chip-t { min-width: 150px; }
+.rt-vol { display: inline-flex; align-items: center; gap: 8px; flex: 1; min-width: 180px; }
+.rt-vol input { flex: 1; }
+.rt-vol output { min-width: 64px; font: 12px var(--mono); text-align: right; }
+.rt-vol output.boost { color: var(--boost-ink); }
+.eqp { margin-bottom: 12px; max-width: 260px; }
+.grp-grid { border-collapse: collapse; margin: 8px 0; }
+.grp-grid th, .grp-grid td { padding: 4px 8px; text-align: center; font-weight: 500; }
+.grp-grid th:first-child { text-align: left; }

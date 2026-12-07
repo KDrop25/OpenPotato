@@ -90,6 +90,8 @@ function save() {
 let pushing = false, pushAgain = false;
 async function pushGraph() {
   save();
+  syncLimitBadges();
+  syncEqPresets();
   if (pushing) { pushAgain = true; return; }
   pushing = true;
   try { await invoke("set_graph", { graph: preset.graph }); }
@@ -226,7 +228,7 @@ function busHTML(b, i) {
       <div class="scale" aria-hidden="true">${scaleHTML()}</div>
       <div class="meter-col"><span></span><div class="meter" aria-hidden="true"><i class="cover" id="mb${i}"></i><i class="hold" id="hb${i}"></i></div></div>
     </div>
-    <output class="db${boost(b.gain)}" id="gb${i}" data-db="bus-${i}">${dbText(b.gain)} dB</output>
+    <output class="db${boost(b.gain)}" id="gb${i}" data-db="bus-${i}">${dbText(b.gain)} dB</output>${limBadge(i)}
     <button class="tog mute" data-mute="bus-${i}" aria-pressed="${b.mute}" title="Mute (M)">M</button>
     ${miniToneHTML("bus", i)}
   </article>`;
@@ -504,7 +506,8 @@ function padFromPointer(e) {
 
 function fxHTML(kind, i) {
   const tone = `<section class="fx-sec"><div class="row"><h3>Tone</h3><span class="spacer"></span><button class="btn sm ghost" data-tonereset="${kind}-${i}">Reset tone</button></div>
-    <div class="tone-row" role="group" aria-label="Tone">${toneKnobs(kind, i, "fx")}</div></section>`;
+    ${eqPresetHTML(kind, i, "fx")}<div class="tone-row" role="group" aria-label="Tone">${toneKnobs(kind, i, "fx")}</div></section>
+    ${loudnessHTML(kind, i, "fx")}`;
   if (kind === "strip") {
     const s = preset.graph.strips[i], p = `graph.strips.${i}`;
     return `${tone}<section class="fx-sec"><h3>Sound shaping</h3>${padHTML(i)}</section>
@@ -530,7 +533,43 @@ function fxHTML(kind, i) {
         ${slider(`${p}.eq.bands.${k}.q`, "Width (Q)", 0.1, 10, 0.05, band.q, "Q")}</div>`).join("")}</section>
     <section class="fx-sec${b.limiter.enabled ? "" : " off"}">${sw(`${p}.limiter.enabled`, "Limiter", b.limiter.enabled)}
       <p class="muted">Stops the output from ever going above the ceiling. Useful before a stream or recording.</p>
-      ${slider(`${p}.limiter.ceiling_db`, "Ceiling", -24, 0, 0.5, b.limiter.ceiling_db, "dB")}</section>`;
+      ${slider(`${p}.limiter.ceiling_db`, "Ceiling", -24, 0, 0.5, b.limiter.ceiling_db, "dB")}</section>
+    <section class="fx-sec${b.auto_limit !== false ? "" : " off"}">${sw(`${p}.auto_limit`, "Protect speakers when boosted", b.auto_limit !== false)}
+      <p class="muted">Turns a limiter on by itself while this output, or anything playing on it, is above 0 dB or has Loudness on, so boosting never clips. ${limBadge(i)}</p></section>`;
+}
+
+// ---------- Loudness, EQ presets, route volume, limiter badges (math in groups.js) ----------
+const limBadge = (b) => `<span class="lim" data-lim="${b}" hidden></span>`;
+function syncLimitBadges() {
+  const g = preset.graph;
+  for (const el of $$("[data-lim]")) {
+    const b = +el.dataset.lim, lim = limiting(g, b), clip = !lim && boosted(g, b);
+    el.hidden = !clip && !(lim && !g.buses[b].limiter.enabled);
+    el.textContent = clip ? "May clip" : "Limiter on";
+    el.title = clip ? "Boosted with speaker protection off" : "Protecting against clipping while boosted";
+    el.classList.toggle("clip", clip);
+  }
+}
+const eqPresetHTML = (kind, i, pre) => {
+  const cur = eqPresetOf(preset.graph, kind, i), id = `${pre}-eqp-${kind}-${i}`;
+  return `<div class="field eqp"><label for="${id}">Preset</label><select class="input" id="${id}" data-eqp="${kind}-${i}"><option value="">Custom</option>
+    ${Object.entries(EQ_PRESETS[kind]).map(([k, [n]]) => `<option value="${k}"${k === cur ? " selected" : ""}>${n}</option>`).join("")}</select></div>`;
+};
+function syncEqPresets() {
+  for (const s of $$("[data-eqp]")) { const [k, i] = s.dataset.eqp.split("-"); s.value = eqPresetOf(preset.graph, k, +i); }
+}
+function loudnessHTML(kind, i, pre) {
+  const p = `graph.${kind === "strip" ? "strips" : "buses"}.${i}.loudness`, l = chOf(kind, i).loudness ?? { enabled: false, db: 6 };
+  return `<section class="fx-sec${l.enabled ? "" : " off"}">${sw(`${p}.enabled`, "Loudness boost", l.enabled)}
+    <p class="muted">Louder without clipping: raises the level and holds the peaks under −1 dB.</p>
+    ${slider(`${p}.db`, "Amount", 0, 12, 0.5, l.db, "dB", false, pre)}</section>`;
+}
+const routeDbText = (db) => (db <= DB_MIN ? "Off" : `${db > 0 ? "+" : ""}${(+db).toFixed(1)} dB`);
+function routeSliderHTML(i, b, pre) {
+  const db = preset.graph.strips[i].route_db?.[b] ?? 0, id = `${pre}-rdb-${i}-${b}`;
+  return `<span class="rt-vol"><label class="vh" for="${id}">${esc(stripName(i))} volume on ${esc(busName(b))}</label>
+    <input type="range" id="${id}" min="${DB_MIN}" max="${DB_MAX}" step="0.5" value="${db}" data-rdb="${i}-${b}" aria-valuetext="${routeDbText(db)}" title="Volume on this output only (double-click for 0 dB)">
+    <output data-rdbo="${i}-${b}" class="${db > 0 ? "boost" : ""}">${routeDbText(db)}</output></span>`;
 }
 
 function openFx(kind, i) {
@@ -616,7 +655,7 @@ function markSel() {
   for (const el of $$("[data-sel]")) el.classList.toggle("sel", el.dataset.sel === `${sel.kind}-${sel.i}`);
 }
 
-function renderAll() { renderMixer(); renderMatrix(); renderNetwork(); renderPresets(); renderEasy(); }
+function renderAll() { renderMixer(); renderMatrix(); renderNetwork(); renderPresets(); renderEasy(); syncLimitBadges(); }
 
 // Re-render after a field change, then put focus back where it went (a change event fires
 // before Tab moves focus, so wait for the move).
@@ -676,6 +715,7 @@ function setLevel(kind, i, g) {
 document.addEventListener("input", (e) => {
   const t = e.target;
   if (t.dataset.gain) setGain(t);
+  if (t.dataset.rdb) { const [i, b] = t.dataset.rdb.split("-").map(Number); setRouteDb(i, b, +t.value); t.setAttribute("aria-valuetext", routeDbText(+t.value)); }
   if (t.dataset.path && t.type === "range") {
     const v = t.hasAttribute("data-log") ? 20 * 1000 ** (+t.value / 1000) : +t.value;
     setPath(t.dataset.path, v);
@@ -689,6 +729,8 @@ document.addEventListener("input", (e) => {
 document.addEventListener("dblclick", (e) => {
   const t = e.target.closest("[data-gain]");
   if (t) { t.value = 0; setGain(t); }
+  const r = e.target.closest("[data-rdb]");
+  if (r) { const [i, b] = r.dataset.rdb.split("-").map(Number); setRouteDb(i, b, 0); }
   const pad = e.target.closest(".xy");
   if (pad) { const [i, k] = pad.dataset.xy.split("."); setPad(+i, k, PADS[k].def.x, PADS[k].def.y); }
 });
@@ -745,6 +787,7 @@ document.addEventListener("click", async (e) => {
   if (!t) return;
   const d = t.dataset;
   if (d.rt) {
+    if (lpFired) { lpFired = false; return; } // the hold opened the route dialog
     const [i, k] = d.rt.split("-").map(Number);
     const s = preset.graph.strips[i];
     s.routes[k] = !s.routes[k];
@@ -807,7 +850,14 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("change", (e) => {
   const t = e.target;
   const d = t.dataset;
-  if (d.in !== undefined) pickStripSource(+d.in, t.value, t); // easy.js: same flows as Add input
+  if (d.eqp !== undefined) {
+    const [kind, i] = d.eqp.split("-");
+    if (!t.value) return; // "Custom" only reflects edits
+    applyEqPreset(preset.graph, kind, +i, t.value);
+    pushGraph();
+    renderAll();
+    if ($("#fx").open) redrawFx(t.id); else { toneDlg(kind, +i); document.getElementById(t.id)?.focus(); }
+  } else if (d.in !== undefined) pickStripSource(+d.in, t.value, t); // easy.js: same flows as Add input
   else if (d.out !== undefined) pickBusOutput(+d.out, t.value, t);
   else if (d.path && t.type === "checkbox") {
     setPath(d.path, t.checked);
@@ -1080,4 +1130,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   initEasy();
   initSettings();
   if (!store.get("op.welcomed", false)) openSetup();
+});
+
+// Route buttons (A1…B3, matrix cells, Plays on chips): hold, right-click or Shift+Enter opens the route's volume.
+let lpTimer, lpFired = false;
+const routeOf = (t) => t.dataset.rt.split("-").map(Number);
+document.addEventListener("pointerdown", (e) => {
+  const t = e.target.closest("[data-rt]");
+  lpFired = false;
+  if (!t || e.button !== 0) return;
+  lpTimer = setTimeout(() => { lpFired = true; routeDlg(...routeOf(t)); }, 500);
+});
+for (const ev of ["pointerup", "pointercancel", "pointerleave"]) document.addEventListener(ev, () => clearTimeout(lpTimer), true);
+document.addEventListener("contextmenu", (e) => {
+  const t = e.target.closest("[data-rt]");
+  if (t) { e.preventDefault(); routeDlg(...routeOf(t)); }
+});
+document.addEventListener("keydown", (e) => {
+  const t = e.target.closest?.("[data-rt]");
+  if (t && e.key === "Enter" && e.shiftKey) { e.preventDefault(); routeDlg(...routeOf(t)); }
 });

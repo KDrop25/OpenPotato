@@ -1,4 +1,5 @@
 name = "openpotato-relay"
+account_id = "82ac082d060a98a57dae41105b64fb8f" # the account that holds vyskatech.com
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = false

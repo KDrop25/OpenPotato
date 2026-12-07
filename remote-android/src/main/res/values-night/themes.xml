@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark: only the base themes and the bar icons change; everything else is in values/themes.xml. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Base.Theme.Remote" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
+
+    <style name="Base.Theme.Remote.Dialog" parent="android:Theme.Material.Dialog.Alert" />
+</resources>

@@ -1,14 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Same palette as the remote page and the desktop app (dark theme). -->
+<!-- Light palette: the same tokens as the PC app and the remote page (crates/potato-ui/ui/style.css,
+     [data-theme="light"]). Dark is in values-night. -->
 <resources>
-    <color name="bg">#0e1013</color>
-    <color name="surface">#16191e</color>
-    <color name="line">#2a2f37</color>
-    <color name="text">#ebe8e1</color>
-    <color name="text2">#a9adb4</color>
-    <color name="text3">#8a8f98</color>
-    <color name="accent">#3fbfae</color>
-    <color name="accent_ink">#03211c</color>
-    <color name="error">#ef6b5b</color>
+    <color name="bg">#f2f0eb</color>
+    <color name="surface">#fbfaf7</color>
+    <color name="surface2">#efece6</color>
+    <color name="line">#dcd8cf</color>
+    <color name="line_strong">#c3beb2</color>
+    <color name="text">#1a1c20</color>
+    <color name="text2">#4b5058</color>
+    <color name="text3">#62676f</color>
+    <color name="accent">#0c7569</color>
+    <color name="accent_ink">#ffffff</color>
+    <color name="accent_soft">#1c0c7569</color>
+    <color name="warm">#8a5500</color>
+    <color name="error">#c9382a</color>
+    <color name="meter_off">#e3dfd6</color>
     <color name="icon_bg">#23837b</color>
 </resources>

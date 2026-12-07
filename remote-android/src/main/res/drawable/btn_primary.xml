@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Website .btn-primary: teal fill, 8 dp radius; an outline when focused from a keyboard. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/accent_soft">
+    <item>
+        <selector>
+            <item android:state_enabled="false">
+                <shape><corners android:radius="8dp" /><solid android:color="@color/line_strong" /></shape>
+            </item>
+            <item android:state_focused="true">
+                <shape><corners android:radius="8dp" /><solid android:color="@color/accent" /><stroke android:width="3dp" android:color="@color/text" /></shape>
+            </item>
+            <item>
+                <shape><corners android:radius="8dp" /><solid android:color="@color/accent" /></shape>
+            </item>
+        </selector>
+    </item>
+</ripple>

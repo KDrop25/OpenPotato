@@ -59,5 +59,6 @@ kotlin {
 
 dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    implementation("androidx.webkit:webkit:1.12.1")
     testImplementation("junit:junit:4.13.2")
 }

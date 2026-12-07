@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -30,6 +31,8 @@ import android.widget.TextView
 import android.widget.Toolbar
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -108,11 +111,17 @@ class MainActivity : Activity() {
             allowContentAccess = false
             // The page has its own light and dark styles; don't let WebView invert it.
             if (Build.VERSION.SDK_INT >= 33) isAlgorithmicDarkeningAllowed = false
-            // Android 10-12: WebView reports light unless force-dark is on; the page declares color-scheme,
-            // so WebView uses the page's own dark styles rather than inverting it.
-            else if (Build.VERSION.SDK_INT >= 29) @Suppress("DEPRECATION")
-            forceDark = if (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES) android.webkit.WebSettings.FORCE_DARK_ON
-            else android.webkit.WebSettings.FORCE_DARK_OFF
+        }
+        // Below 13, WebView reports light to the page unless force-dark is on, and then inverts it by default.
+        // Ask it to report dark and use only the page's own dark styles.
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 33 && night &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)
+        ) {
+            WebSettingsCompat.setForceDarkStrategy(web.settings, WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY)
+            WebSettingsCompat.setForceDark(web.settings, WebSettingsCompat.FORCE_DARK_ON)
         }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

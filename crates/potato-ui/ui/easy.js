@@ -131,7 +131,7 @@ function cardHTML(kind, i) {
     <div class="ec-vol">
       <label class="vh" for="${id}-g">${esc(name)} volume</label>
       <input type="range" id="${id}-g" min="${FMIN}" max="${FMAX}" step="5" value="${toFader(o.gain)}" data-gain="${kind}-${i}" aria-valuetext="${dbText(o.gain)} dB" title="Volume (double-click for 0 dB)">
-      <output class="${boost(o.gain)}" data-db="${kind}-${i}">${dbText(o.gain)} dB</output>
+      <output class="${boost(o.gain)}" data-db="${kind}-${i}">${dbText(o.gain)} dB</output>${s ? "" : limBadge(i)}
       <button class="tog mute" id="${id}-mu" data-mute="${kind}-${i}" aria-pressed="${o.mute}" aria-label="Mute ${esc(name)}">Mute</button>
     </div>
     <div class="hmeter" aria-hidden="true"><i class="cover" data-lvl="${s ? i : 8 + i}"></i><i class="hold" data-hold="${s ? i : 8 + i}"></i></div>
@@ -442,20 +442,47 @@ const cardName = (kind, i) => (kind === "strip" ? stripName(i) : busName(i));
 
 function toneDlg(kind, i) {
   const name = cardName(kind, i);
-  openDlg(`Tone · ${name}`, `<div class="tone-row lg" role="group" aria-label="${esc(name)} tone">${toneKnobs(kind, i, "et", "lg", name)}</div>
+  openDlg(`Tone · ${name}`, `${eqPresetHTML(kind, i, "et")}<div class="tone-row lg" role="group" aria-label="${esc(name)} tone">${toneKnobs(kind, i, "et", "lg", name)}</div>
     <p class="muted">Drag a knob up or down (Shift for fine steps), scroll, or use the arrow keys. Double-click a knob to reset it.</p>
+    ${loudnessHTML(kind, i, "et")}
     <div class="dlg-actions"><button class="btn ghost" data-tonereset="${kind}-${i}">Reset tone</button><span class="spacer"></span><button class="btn primary" data-close>Done</button></div>`, "[data-knob]");
 }
 
 function playsDlg(kind, i) {
   const B = usedBuses();
   openDlg(`${stripName(i)} plays on`, B.length
-    ? `<div class="chips" role="group" aria-label="Outputs">${B.map((b) => {
+    ? `<div class="plays" role="group" aria-label="Outputs">${B.map((b) => {
         const echo = isEcho(i, b);
-        return `<button class="tog chip-t" data-rt="${i}-${b}" aria-pressed="${preset.graph.strips[i].routes[b]}"${echo ? ` disabled title="This is where desktop audio comes from; playing it here would echo"` : ""}>${icon(OUT_KIND[busKind(b)][0])}<span>${esc(busName(b))}</span></button>`;
-      }).join("")}</div><p class="muted">Lit outputs play this input.</p><div class="dlg-actions"><button class="btn primary" data-close>Done</button></div>`
+        return `<div class="plays-row"><button class="tog chip-t" data-rt="${i}-${b}" aria-pressed="${preset.graph.strips[i].routes[b]}"${echo ? ` disabled title="This is where desktop audio comes from; playing it here would echo"` : ""}>${icon(OUT_KIND[busKind(b)][0])}<span>${esc(busName(b))}</span></button>
+          ${echo ? "" : routeSliderHTML(i, b, "pd")}${limBadge(b)}</div>`;
+      }).join("")}</div><p class="muted">Lit outputs play this input. Each slider sets its volume on that output only; above 0 dB the output's limiter keeps it from clipping.</p><div class="dlg-actions"><button class="btn primary" data-close>Done</button></div>`
     : `<div class="empty"><strong>No outputs yet</strong><span>Add speakers, headphones or the network first.</span></div>`, ".chip-t:not(:disabled)");
+  syncLimitBadges();
 }
+
+// One input on one output: on/off, its own volume, and a shortcut group.
+function routeDlg(i, b) {
+  const s = preset.graph.strips[i], G = preset.groups ?? [];
+  openDlg(`${stripLabel(i)} → ${BUS[b]}`, `<p class="muted">${esc(stripName(i))} on ${esc(busName(b))}</p>
+    <label class="switch"><span>Plays here</span><input type="checkbox" role="switch" data-rtsw="${i}-${b}"${s.routes[b] ? " checked" : ""}></label>
+    <div class="row">${routeSliderHTML(i, b, "rd")}${limBadge(b)}</div>
+    <div class="field"><label for="rd-grp">Add to a shortcut group</label><select class="input" id="rd-grp" data-addgrp="${i}-${b}"><option value="">Choose…</option>
+      ${G.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}<option value="new">New group</option></select></div>
+    <div class="dlg-actions"><button class="btn primary" data-close>Done</button></div>`, `#rd-rdb-${i}-${b}`);
+  syncLimitBadges();
+}
+document.addEventListener("change", (e) => {
+  const d = e.target.dataset;
+  if (d.rtsw) { const [i, b] = d.rtsw.split("-").map(Number); setRoute(i, b, e.target.checked); }
+  else if (d.addgrp && e.target.value) {
+    const [i, b] = d.addgrp.split("-").map(Number), m = { kind: "route", strip: i, bus: b };
+    const grp = e.target.value === "new" ? newGroup(`${stripName(i)} on ${busName(b)}`) : preset.groups.find((x) => x.id === e.target.value);
+    if (!grp.members.some((n) => sameMember(n, m))) grp.members.push(m);
+    save();
+    e.target.value = "";
+    toast(`Added to "${grp.name}". Give it a shortcut in Settings, Shortcuts.`);
+  }
+});
 
 function sendDlg(kind, i) {
   const [[v, k] = [{ to: "", format: "int16", enabled: true }, -1]] = sendsOf(kind, i);

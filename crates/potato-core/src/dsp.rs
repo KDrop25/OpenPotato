@@ -271,7 +271,55 @@ impl Default for Limiter {
     }
 }
 
+/// Loudness boost: `db` of gain (0..+12) into a peak limiter at `LOUDNESS_CEILING_DB`, so the
+/// input or output gets louder without clipping. Off by default.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Loudness {
+    pub enabled: bool,
+    pub db: f32,
+}
+
+impl Default for Loudness {
+    fn default() -> Self {
+        Loudness {
+            enabled: false,
+            db: 6.0,
+        }
+    }
+}
+
+impl Loudness {
+    /// Linear drive gain when on, else None.
+    pub fn drive(&self) -> Option<f32> {
+        self.enabled.then(|| db_to_lin(self.db.clamp(0.0, 12.0)))
+    }
+}
+
+pub const LOUDNESS_CEILING_DB: f32 = -1.0;
 const LIMITER_RELEASE_MS: f32 = 50.0;
+
+/// Peak limiter over linked channels: instant attack (the envelope is never below |x|, so
+/// |x| * ceil / env <= ceil) and `rel` release. `fold` also keeps a 4-channel bus's stereo
+/// fold-down (front + back) under the ceiling.
+fn limit(env: &mut f32, chans: &mut [&mut [f32]], ceil: f32, rel: f32, fold: bool) {
+    let n = chans.iter().map(|c| c.len()).min().unwrap_or(0);
+    for k in 0..n {
+        let mut level = chans.iter().fold(0.0f32, |m, c| m.max(c[k].abs()));
+        if fold {
+            level = level
+                .max((chans[0][k] + chans[2][k]).abs())
+                .max((chans[1][k] + chans[3][k]).abs());
+        }
+        follow(env, level, 0.0, rel);
+        if *env > ceil {
+            let g = ceil / *env;
+            for c in chans.iter_mut() {
+                c[k] *= g;
+            }
+        }
+    }
+}
 
 /// Transposed direct form II biquad; coefficients rebuilt only when its band changes.
 #[derive(Clone, Copy, Default)]
@@ -347,6 +395,7 @@ pub struct Processor {
     bus_tone: [[[Biquad; 3]; OUT_CH]; BUSES],
     eq: [[[Biquad; 4]; OUT_CH]; BUSES],
     lim_env: [f32; BUSES],
+    strip_lim_env: [f32; STRIPS],
 }
 
 impl Processor {
@@ -363,6 +412,7 @@ impl Processor {
             bus_tone: Default::default(),
             eq: Default::default(),
             lim_env: [0.0; BUSES],
+            strip_lim_env: [0.0; STRIPS],
         }
     }
 
@@ -409,12 +459,19 @@ impl Processor {
                 }
             }
             self.chorus[i].run(s.modulation, r, [&mut l[..], &mut rr[..]]);
+            if let Some(drive) = s.loudness.drive() {
+                for x in l.iter_mut().chain(rr.iter_mut()) {
+                    *x *= drive;
+                }
+                let ceil = db_to_lin(LOUDNESS_CEILING_DB);
+                limit(&mut self.strip_lim_env[i], &mut [&mut l[..], &mut rr[..]], ceil, coef(LIMITER_RELEASE_MS, r), false);
+            }
         }
         let views: Vec<&[f32]> = inputs.iter().map(|b| &**b).collect();
         g.sum_into(&views, outputs);
         for (b, chans) in outputs.chunks_mut(OUT_CH).enumerate().take(BUSES) {
             let bus = &g.buses[b];
-            let gain = if bus.mute { 0.0 } else { bus.gain };
+            let gain = if bus.mute { 0.0 } else { bus.gain * bus.loudness.drive().unwrap_or(1.0) };
             let tone = bus.tone.bands();
             for (c, out) in chans.iter_mut().enumerate() {
                 if let Some(bands) = &tone {
@@ -427,25 +484,14 @@ impl Processor {
                     *x *= gain;
                 }
             }
-            if bus.limiter.enabled {
-                let ceil = db_to_lin(bus.limiter.ceiling_db);
-                let rel = coef(LIMITER_RELEASE_MS, r);
-                let n = chans.iter().map(|c| c.len()).min().unwrap_or(0);
-                for k in 0..n {
-                    // Instant attack: the envelope is never below |x|, so |x| * ceil / env <= ceil.
-                    // Every channel, and the stereo fold-down (front + back) a stereo device gets.
-                    let level = chans.iter().fold(0.0f32, |m, c| m.max(c[k].abs()));
-                    let level = level
-                        .max((chans[0][k] + chans[2][k]).abs())
-                        .max((chans[1][k] + chans[3][k]).abs());
-                    follow(&mut self.lim_env[b], level, 0.0, rel);
-                    if self.lim_env[b] > ceil {
-                        let g = ceil / self.lim_env[b];
-                        for c in chans.iter_mut() {
-                            c[k] *= g;
-                        }
-                    }
-                }
+            if g.limiting(b) {
+                // Loudness alone promises no clipping, so it limits at its own ceiling at most.
+                let ceil_db = match bus.limiter.enabled || bus.auto_limit {
+                    true => bus.limiter.ceiling_db,
+                    false => LOUDNESS_CEILING_DB,
+                };
+                let ceil_db = if bus.loudness.enabled { ceil_db.min(LOUDNESS_CEILING_DB) } else { ceil_db };
+                limit(&mut self.lim_env[b], chans, db_to_lin(ceil_db), coef(LIMITER_RELEASE_MS, r), true);
             }
             for out in chans.iter_mut() {
                 for x in out.iter_mut() {
@@ -669,5 +715,32 @@ mod tests {
         let ceil = db_to_lin(-6.0);
         assert!(out.iter().all(|x| x.abs() <= ceil + 1e-6));
         assert!(crate::peak(&out) > ceil * 0.95); // limits, does not just mute
+    }
+
+    #[test]
+    fn boosted_route_is_limited_unless_protection_is_off() {
+        let mut g = routed();
+        g.strips[0].route_db[0] = 12.0;
+        let ceil = db_to_lin(-1.0);
+        let out = process(&g, &sine(200.0, 0.5, 0.3)); // 0.5 * 3.98 would clip
+        assert!(out.iter().all(|x| x.abs() <= ceil + 1e-6), "peak {}", crate::peak(&out));
+        g.buses[0].auto_limit = false;
+        assert!(crate::peak(&process(&g, &sine(200.0, 0.5, 0.3))) > 0.99, "unprotected clips");
+    }
+
+    #[test]
+    fn loudness_is_louder_and_never_over_its_ceiling() {
+        let mut g = routed();
+        g.buses[0].auto_limit = false;
+        g.strips[0].loudness = Loudness { enabled: true, db: 12.0 };
+        let quiet = sine(200.0, 0.05, 0.3);
+        assert!(crate::peak(&process(&g, &quiet)) > 0.18, "quiet input gets ~+12 dB");
+        let out = process(&g, &sine(200.0, 0.9, 0.3));
+        assert!(crate::peak(&out) <= db_to_lin(LOUDNESS_CEILING_DB) + 1e-6);
+        let mut g = routed();
+        g.buses[0].auto_limit = false;
+        g.buses[0].loudness = Loudness { enabled: true, db: 12.0 };
+        let out = process(&g, &sine(200.0, 0.9, 0.3));
+        assert!(crate::peak(&out) <= db_to_lin(LOUDNESS_CEILING_DB) + 1e-6);
     }
 }

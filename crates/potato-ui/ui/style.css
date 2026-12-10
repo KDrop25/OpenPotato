@@ -688,7 +688,7 @@ output.boost { color: var(--boost-ink); }
 
 /* Silent channels: muted, no device, or not soloed while another input is. The meter and
    slider go grey, the card steps back; text keeps its contrast. */
-:is(.ec, .ch):is([data-off], :has(.tog.mute[aria-pressed="true"])),
+:is(.ec, .ch):is([data-off], [data-idle], :has(.tog.mute[aria-pressed="true"])),
 #strips:has(.tog.solo[aria-pressed="true"]) .ch.strip:not(:has(.tog.solo[aria-pressed="true"])),
 :where(body:has(#strips .tog.solo[aria-pressed="true"])) .ec[data-solo="false"] {
   --lo: var(--meter-dim); --mid: var(--meter-dim); --hi: var(--meter-dim);
@@ -705,7 +705,17 @@ input[type="range"], .meter, .hmeter, .ec-ico, output { transition: filter var(-
 .ec-t::after { grid-area: 1 / 2; align-self: center; padding: 0 8px; font: 600 11px/18px var(--font); border-radius: var(--r-pill); color: var(--text-2); background: var(--surface-3); }
 :where(body:has(#strips .tog.solo[aria-pressed="true"])) .ec[data-solo="false"] .ec-t::after { content: "Not soloed"; }
 .ec[data-off] .ec-t::after { content: "No device"; }
+.ec[data-idle] .ec-t::after { content: "No audio"; }
 .ec:has(.tog.mute[aria-pressed="true"]) .ec-t::after { content: "Muted"; color: var(--mute); background: color-mix(in srgb, var(--mute) 14%, transparent); }
+
+/* Listening for streams (Easy inputs list). */
+.heard-item.idle { opacity: .55; }
+.heard-item .hmeter { margin-top: 4px; }
+.e-listen:empty { display: none; }
+.e-listen { display: grid; gap: var(--s2); margin-top: var(--s3); }
+.e-listen .listen { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); border: 1px dashed var(--line-strong); border-radius: var(--r-md, 12px); color: var(--text-2); }
+.e-listen .listen > span { flex: 1; min-width: 0; }
+.e-listen .listen.warn { color: var(--text); border-style: solid; }
 
 /* Audio on: the switch glows and breathes, the label has a live dot, and the arrows between
    inputs and outputs run left to right. */

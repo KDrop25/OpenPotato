@@ -446,7 +446,7 @@ pub fn import(
         }
     }
     // Unlabelled channels fed only by the network take the stream's name.
-    for v in p.vban_in.iter().filter(|v| v.enabled) {
+    for v in p.vban_in.iter().filter(|v| v.enabled && !v.auto) {
         let m = &mut p.strip_meta[v.strip];
         if m.name.is_empty() && p.inputs[v.strip].is_none() && !v.name.is_empty() {
             m.name = v.name.clone();

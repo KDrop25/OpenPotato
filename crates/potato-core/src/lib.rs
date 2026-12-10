@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod dsp;
 pub mod voicemeeter;
-pub use dsp::{Band, BandKind, Comp, Eq, Gate, Limiter, Loudness, Modulation, Processor, Tone, Xy};
+pub use dsp::{Band, BandKind, Comp, Eq, Gate, Hiss, Limiter, Loudness, Modulation, Processor, Tone, Xy};
 
 /// Range of every volume a group or the UI sets, in dB. At the bottom a level is silent.
 pub const DB_MIN: f32 = -60.0;
@@ -97,6 +97,11 @@ pub struct Bus {
     /// 0 dB, so a boost can't clip the speakers. The user can switch this off.
     pub auto_limit: bool,
     pub loudness: Loudness,
+    /// Noise gate for idle hiss from this output's amplifier or DAC: silences the output while
+    /// only noise is left.
+    pub gate: Gate,
+    /// Takes white noise down by cutting the highs.
+    pub hiss: Hiss,
 }
 
 impl Default for Bus {
@@ -109,6 +114,14 @@ impl Default for Bus {
             tone: Tone::default(),
             auto_limit: true,
             loudness: Loudness::default(),
+            // Longer fade-out than an input's gate, so the tails of notes are not chopped.
+            gate: Gate {
+                enabled: false,
+                threshold_db: -60.0,
+                attack_ms: 2.0,
+                release_ms: 300.0,
+            },
+            hiss: Hiss::default(),
         }
     }
 }
@@ -192,6 +205,10 @@ pub struct VbanIn {
     pub jitter_ms: u32,
     /// Off = kept in the preset but not received.
     pub enabled: bool,
+    /// A listener, not a stream: every stream heard on `port` (and from `from`, if set) that no
+    /// named entry takes gets its own free input, which the UI then saves as a named entry.
+    /// `strip` is unused (set to STRIPS).
+    pub auto: bool,
 }
 
 impl Default for VbanIn {
@@ -203,6 +220,7 @@ impl Default for VbanIn {
             from: String::new(),
             jitter_ms: 60,
             enabled: true,
+            auto: false,
         }
     }
 }

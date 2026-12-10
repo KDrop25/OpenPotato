@@ -10,6 +10,9 @@ In the app, open **Network**:
 - **Incoming stream**: pick the strip it feeds, the UDP port (default 6980), and optionally the
   stream name and the sender's IP (empty = accept any). A stream can feed any strip that has no
   device assigned.
+- **Every stream, each as its own input** (`auto: true` in `vban_in`; **Listen for all streams** in
+  Advanced, **Everything arriving here** in Easy): one listener per port instead of one named
+  stream. See "One input per source" below.
 - **Outgoing stream**: pick the bus to send, the destination `ip:port`, a stream name (16 bytes
   max), the format (int16 halves the bandwidth; float32 is lossless), and channels (the bus is mono
   and is copied to every channel; 2 suits stereo receivers).
@@ -36,10 +39,29 @@ Private in Windows Settings).
   to this PC; **Add** turns one into an input.
 - **OpenPotato PCs on this network** broadcasts a question on UDP 6990; every OpenPotato with
   "Let other PCs find this one" on answers with its name and VBAN port. **Send my audio here**
-  creates an outgoing stream to it; **Listen to this PC** creates an incoming stream filtered to
-  its address. The other PC adds the matching side the same way.
+  creates an outgoing stream to it; **Listen to this PC** listens for everything that PC sends,
+  each source as its own input. The other PC adds the matching side the same way.
 - **Network adapter** (`preset.bind_ip`): bind all network audio, scans and the phone remote to
   one adapter (for example the wired LAN, not a VPN). Empty = all adapters.
+
+## One input per source
+
+A stream's name (16 bytes) is how a receiver tells sources apart. So each outgoing stream is named
+after its source ("Spotify", "Desktop audio"; " 2", " 3" if two share a name) and not after the PC.
+Streams a mix is sent from (a bus) keep the PC's name. Presets saved by older versions, where
+every stream carried the PC name, are renamed on load.
+
+On the receiving PC an automatic listener gives each new (sender IP, stream name) a free input
+with no restart (`net.rs`: free strips become slots; the first packet of a new stream claims one).
+Each input then has its own meter, volume, mute, EQ, routing and jitter buffer. The app saves every
+claim as an ordinary named `vban_in` entry (`name`, `from`) and labels the input with the stream
+name (`name · sender-ip` when that label is taken), so a restart binds the same input again and its
+settings stay. Named entries always win over the listener, and a plain VBAN sender (VoiceMeeter,
+VBAN Talkie) just shows up as one input named after its stream. Inputs whose source goes quiet turn
+grey ("No audio") but stay, with their settings; remove one to free the input. There are 8 inputs
+in all; a stream that finds none free is listed under the inputs ("No free input for …") and
+dropped until one is removed. Listening for everything from a PC replaces an older "any stream"
+input from it, which would otherwise take every packet.
 
 ## How receiving works
 
@@ -52,8 +74,10 @@ Private in Windows Settings).
   silence so timing is kept; longer gaps are skipped. A packet that arrives after its slot was given
   up, or a duplicate, is counted as late and dropped. A counter jump of more than 1024 means the
   sender restarted, and the stream resyncs.
-- **Jitter buffer**: `jitter_ms` (default 20) of audio is held before a stream starts playing,
-  and again after each dropout. With an audio device in the session, that much stays queued and
+- **Jitter buffer**: `jitter_ms` (default 60) of audio is held before a stream starts playing,
+  and again after each dropout. It adapts: every stall (the buffer ran dry after a gap) makes it
+  20 ms deeper, up to 200 ms, and after 10 s without a stall it gives back 5 ms at a time, down
+  to `jitter_ms`. The stream's stats show the buffer in force as "target". With an audio device in the session, that much stays queued and
   absorbs network jitter. A network-only session has no device clock: the mixer runs as packets
   arrive, so the buffer only delays the start.
 - **Timeouts**: no packet for 500 ms marks the stream timed out; the strip plays silence (the

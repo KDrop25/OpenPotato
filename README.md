@@ -40,7 +40,8 @@ of its owner.
   Tailscale only) and control its levels, mutes and audio on/off from this PC.
 - Network audio over VBAN (spec revision 13): scan for streams sent to this PC and add them in
   one click; find other OpenPotato PCs on the network and connect to them; choose the network
-  adapter; one-click Windows Firewall permission. See `docs/network.md`.
+  adapter; one-click Windows Firewall permission. Each source another OpenPotato sends (Spotify,
+  desktop audio) arrives as its own input. See `docs/network.md`.
 - Auto-assignment of installed virtual cables; an own virtual cable driver (test build,
   `docs/virtual-devices.md`).
 - Config export and import (setup, saved presets and settings in one JSON file). Import also
@@ -51,6 +52,8 @@ of its owner.
   (`remote-android/`).
 - Presets as JSON; older presets keep loading as features are added. First-run setup wizard,
   dark and light themes, keyboard shortcuts in the app (press `?`).
+
+- Copy settings between inputs and outputs, and per-output noise gate and hiss filter: see [docs/copy-and-noise.md](docs/copy-and-noise.md).
 
 ## Install (Windows)
 

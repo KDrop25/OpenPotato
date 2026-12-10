@@ -709,6 +709,9 @@ input[type="range"], .meter, .hmeter, .ec-ico, output { transition: filter var(-
 .ec:has(.tog.mute[aria-pressed="true"]) .ec-t::after { content: "Muted"; color: var(--mute); background: color-mix(in srgb, var(--mute) 14%, transparent); }
 
 /* Listening for streams (Easy inputs list). */
+.ec-ico[draggable] { cursor: grab; }
+.ec.dragging { opacity: .5; }
+.ec.over { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .heard-item.idle { opacity: .55; }
 .heard-item .hmeter { margin-top: 4px; }
 .e-listen:empty { display: none; }

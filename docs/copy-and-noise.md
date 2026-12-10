@@ -24,3 +24,10 @@ Open an output's details (sliders icon). Two controls help with hiss on speakers
 Limit: OpenPotato only controls the digital signal. Hiss made by the speaker's own amplifier or DAC is
 analog, so the gate helps only when the speaker goes quiet on digital silence (many USB ones do) or when the
 noise comes from something routed to the output. If it does not, use the hiss filter.
+
+## Rearranging inputs and outputs
+- Easy mode: drag a card by its icon, or use **Move up / Move down** in its menu (keyboard friendly).
+- Advanced mode: the arrow buttons on each strip and bus. Once rearranged, the Hardware/Virtual headings
+  give way to one row in your order.
+- The order is for display only. Input and output numbers (In 1, A2, B1), routing, shortcuts and the engine
+  do not change, and the routing view stays in number order. It is saved with the preset.

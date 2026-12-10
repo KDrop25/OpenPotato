@@ -13,8 +13,8 @@ mod loopback;
 mod net;
 mod resample;
 pub use loopback::{loopback_test, LoopbackReport};
-use net::{new_stat, RxStream, Stat, TxStream};
-pub use net::{scan, Heard, NetStat};
+use net::{new_stat, Claims, RxStream, Stat, TxStream};
+pub use net::{scan, Claim, Heard, NetStat};
 use resample::Resampler;
 use ringbuf::{traits::*, HeapCons, HeapProd, HeapRb};
 use serde::Serialize;
@@ -36,7 +36,7 @@ pub type Res<T> = Result<T, Box<dyn Error + Send + Sync>>;
 pub const BLOCK: usize = 256;
 /// Ring capacity per device or stream, in samples (interleaved: IN_CH or OUT_CH per frame).
 /// Latency is bounded by the mixer's gating and the resamplers' targets, not by this.
-const RING: usize = 65_536;
+pub(crate) const RING: usize = 65_536;
 
 /// One bus frame [front L, front R, back L, back R] onto a device frame of any width:
 /// mono and stereo get front + back folded, quad gets all four, 5.1 / 7.1 put the back pair
@@ -320,6 +320,7 @@ pub struct Engine {
     warnings: Vec<String>,
     net: Vec<Stat>,
     heard: Arc<Mutex<Vec<Heard>>>,
+    claims: Claims,
     _streams: Vec<cpal::Stream>,
 }
 
@@ -455,7 +456,13 @@ impl Engine {
         let mut net = Vec::new();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let mut by_port: HashMap<u16, Vec<RxStream>> = HashMap::new();
-        for (k, v) in preset.vban_in.iter().enumerate().filter(|(_, v)| v.enabled) {
+        let claims: Claims = Arc::new(Mutex::new(Vec::new()));
+        for (k, v) in preset
+            .vban_in
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.enabled && !v.auto)
+        {
             if v.strip >= STRIPS {
                 return Err(format!("VBAN in: strip {} out of range", v.strip + 1).into());
             }
@@ -483,6 +490,7 @@ impl Engine {
             let (prod, cons) = HeapRb::<f32>::new(RING).split();
             ins[v.strip] = Some(cons);
             let stat = new_stat("in", k, &v.name);
+            stat.lock().unwrap().strip = v.strip;
             net.push(stat.clone());
             let prefill = (rate as usize * v.jitter_ms as usize / 1000).min(RING / 4) * IN_CH;
             by_port.entry(v.port).or_default().push(RxStream::new(
@@ -492,6 +500,43 @@ impl Engine {
                 prod,
                 stat,
             ));
+        }
+        // Auto listeners: every strip still free becomes a slot for the next new stream.
+        let mut auto_jitter: HashMap<u16, u32> = HashMap::new();
+        for v in preset.vban_in.iter().filter(|v| v.enabled && v.auto) {
+            if auto_jitter.contains_key(&v.port) {
+                warnings.push(format!(
+                    "Second automatic listener on port {} skipped: one is enough",
+                    v.port
+                ));
+                continue;
+            }
+            let from = match v.from.trim() {
+                "" => None,
+                ip => match ip.parse::<IpAddr>() {
+                    Ok(a) => Some(a),
+                    Err(_) => {
+                        warnings.push(format!("Automatic listener skipped: bad sender IP {ip:?}"));
+                        continue;
+                    }
+                },
+            };
+            auto_jitter.insert(v.port, v.jitter_ms);
+            let prefill = (rate as usize * v.jitter_ms as usize / 1000).min(RING / 4) * IN_CH;
+            // Virtual inputs first, like the UI's own pick of a free input.
+            for strip in [5, 6, 7, 0, 1, 2, 3, 4].into_iter().filter(|&s| s < STRIPS) {
+                if ins[strip].is_some() {
+                    continue;
+                }
+                let (prod, cons) = HeapRb::<f32>::new(RING).split();
+                ins[strip] = Some(cons);
+                let stat = new_stat("in", usize::MAX, "");
+                net.push(stat.clone());
+                by_port
+                    .entry(v.port)
+                    .or_default()
+                    .push(RxStream::auto_slot(strip, from, prefill, prod, stat));
+            }
         }
         for (port, streams) in by_port {
             let sock = match UdpSocket::bind((bind, port)) {
@@ -504,11 +549,15 @@ impl Engine {
                 }
             };
             sock.set_read_timeout(Some(Duration::from_millis(100)))?;
-            let (running, w, heard) = (running.clone(), waker.clone(), heard.clone());
+            let (running, w, heard, claims) =
+                (running.clone(), waker.clone(), heard.clone(), claims.clone());
+            let jit = auto_jitter.get(&port).copied().unwrap_or(0);
             threads.push(
                 thread::Builder::new()
                     .name(format!("potato-vban-rx-{port}"))
-                    .spawn(move || net::receive(&sock, &running, &w, rate, streams, &heard))?,
+                    .spawn(move || {
+                        net::receive(&sock, &running, &w, rate, streams, &heard, &claims, jit)
+                    })?,
             );
         }
 
@@ -577,6 +626,7 @@ impl Engine {
             warnings,
             net,
             heard,
+            claims,
             _streams: streams,
         })
     }
@@ -593,12 +643,21 @@ impl Engine {
 
     /// Live status of every VBAN stream, incoming then outgoing, in preset order.
     pub fn net_stats(&self) -> Vec<NetStat> {
-        self.net.iter().map(net::snapshot).collect()
+        self.net
+            .iter()
+            .map(net::snapshot)
+            .filter(|s| !s.auto || s.claimed)
+            .collect()
+    }
+
+    /// Inputs that automatic listeners gave to new streams since the session started.
+    pub fn claims(&self) -> Vec<Claim> {
+        self.claims.lock().unwrap().clone()
     }
 
     /// Streams heard on this session's listening ports, matched or not.
     pub fn heard(&self) -> Vec<Heard> {
-        self.heard.lock().unwrap().clone()
+        net::heard_snapshot(&self.heard)
     }
 }
 
@@ -1120,6 +1179,87 @@ mod tests {
             .local_addr()
             .unwrap()
             .port()
+    }
+
+    /// One automatic listener: each new (sender, stream name) gets its own input, a second
+    /// sender using the same name gets another, and a named entry still wins over the listener.
+    #[test]
+    fn auto_listener_gives_each_stream_its_own_input() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        let in_port = free_port();
+        let mut preset = Preset::default();
+        preset.vban_in.push(VbanIn {
+            strip: STRIPS,
+            port: in_port,
+            jitter_ms: 0,
+            auto: true,
+            ..Default::default()
+        });
+        preset.vban_in.push(VbanIn {
+            strip: 0,
+            port: in_port,
+            name: "Pinned".into(),
+            jitter_ms: 0,
+            ..Default::default()
+        });
+        let to = rx.local_addr().unwrap().to_string();
+        for (strip, name) in [(0, "o0"), (5, "o5"), (6, "o6"), (7, "o7")] {
+            preset.vban_out.push(VbanOut {
+                strip: Some(strip),
+                to: to.clone(),
+                name: name.into(),
+                ..Default::default()
+            });
+        }
+        preset.bind_ip = "127.0.0.1".into();
+        let engine = Engine::start(Arc::new(Shared::new(preset.graph)), &preset).unwrap();
+
+        let a = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let b = UdpSocket::bind("127.0.0.2:0").unwrap();
+        let dest = SocketAddr::from(([127, 0, 0, 1], in_port));
+        let mut level: std::collections::HashMap<String, f32> = Default::default();
+        let mut buf = [0u8; 2048];
+        for counter in 0..80u32 {
+            // (socket, stream name, level): the last two share a name but not a sender.
+            for (sock, name, v) in [
+                (&a, "Spotify", 0.1f32),
+                (&a, "Desktop audio", 0.2),
+                (&b, "Spotify", 0.3),
+                (&a, "Pinned", 0.4),
+            ] {
+                let pkt = potato_vban::Packet {
+                    sample_rate: DEFAULT_RATE,
+                    channels: 1,
+                    format: potato_core::Format::Float32,
+                    name: name.into(),
+                    counter,
+                    samples: vec![v; BLOCK],
+                };
+                potato_vban::send(sock, dest, &pkt).unwrap();
+            }
+            while let Ok(n) = rx.recv(&mut buf) {
+                let p = potato_vban::decode(&buf[..n]).unwrap();
+                if let Some(x) = p.samples.iter().find(|&&x| x != 0.0) {
+                    level.insert(p.name, *x);
+                }
+            }
+        }
+        let claims = engine.claims();
+        let stats = engine.net_stats();
+        drop(engine);
+        let got: Vec<_> = claims.iter().map(|c| (c.strip, c.name.as_str(), c.from.as_str())).collect();
+        assert_eq!(
+            got,
+            [(5, "Spotify", "127.0.0.1"), (6, "Desktop audio", "127.0.0.1"), (7, "Spotify", "127.0.0.2")]
+        );
+        // Every input carries only its own stream, and the named entry took "Pinned".
+        for (out, want) in [("o0", 0.4), ("o5", 0.1), ("o6", 0.2), ("o7", 0.3)] {
+            let x = level.get(out).copied().unwrap_or(0.0);
+            assert!((x - want).abs() < 1e-6, "{out}: {x} vs {want}; {level:?}");
+        }
+        // Slots nobody claimed stay out of the stats: 1 named + 3 claimed inputs.
+        assert_eq!(stats.iter().filter(|s| s.dir == "in").count(), 4, "{stats:?}");
     }
 
     /// Two engines chained over UDP on localhost, paced in real time like a live stream:

@@ -1,6 +1,6 @@
 //! VBAN network streams: receivers (reorder buffer, jitter prefill, timeouts) and senders,
 //! with live per-stream stats for the UI.
-use crate::{wake, Waker, BLOCK};
+use crate::{wake, Waker, BLOCK, RING};
 use potato_core::{fold, IN_CH};
 use potato_core::{peak, Format};
 use potato_vban::{decode, max_frames, Packet, HEADER_LEN};
@@ -20,6 +20,12 @@ const REORDER_DEPTH: usize = 3;
 const FILL_MAX: u32 = 4;
 /// A counter jump bigger than this means the sender restarted: resynchronise.
 const RESYNC: u32 = 1024;
+/// Adaptive jitter buffer: each stall grows the delay by GROW_MS (up to MAX_MS); after SHRINK_AFTER
+/// without a stall it gives back SHRINK_MS at a time, down to the configured value.
+const GROW_MS: usize = 20;
+const MAX_MS: usize = 200;
+const SHRINK_MS: usize = 5;
+const SHRINK_AFTER: Duration = Duration::from_secs(10);
 
 /// Live status of one stream, as shown in the UI's Network panel.
 #[derive(Clone, Debug, Default, Serialize)]
@@ -45,10 +51,17 @@ pub struct NetStat {
     pub jitter_ms: f32,
     /// Audio queued for the mixer (in only).
     pub buffer_ms: f32,
+    /// Jitter buffer now in force: the configured value, grown after stalls (in only).
+    pub target_ms: f32,
     /// Peak level since the previous snapshot.
     pub peak: f32,
     pub age_ms: u64,
     pub error: String,
+    /// Incoming only: the input strip this stream plays on.
+    pub strip: usize,
+    /// Slot of an auto listener; shown only once `claimed` by a stream.
+    pub auto: bool,
+    pub claimed: bool,
     #[serde(skip)]
     last: Option<Instant>,
     #[serde(skip)]
@@ -68,6 +81,18 @@ pub(crate) fn new_stat(dir: &'static str, index: usize, name: &str) -> Stat {
     }))
 }
 
+/// An input an auto listener gave to a stream it heard first (the UI saves it as a named entry).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Claim {
+    pub strip: usize,
+    pub port: u16,
+    pub name: String,
+    pub from: String,
+    pub jitter_ms: u32,
+}
+
+pub(crate) type Claims = Arc<Mutex<Vec<Claim>>>;
+
 /// Copy out a stream's stats with its state worked out, and restart its peak hold.
 pub(crate) fn snapshot(stat: &Stat) -> NetStat {
     let mut s = stat.lock().unwrap();
@@ -85,7 +110,8 @@ pub(crate) fn snapshot(stat: &Stat) -> NetStat {
     out
 }
 
-/// A stream seen on a listening port (whether or not a strip takes it).
+/// A stream seen on a listening port (whether or not a strip takes it): one per
+/// (sender, port, stream name), kept live while packets arrive.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Heard {
     pub name: String,
@@ -94,15 +120,30 @@ pub struct Heard {
     pub rate: u32,
     pub channels: usize,
     pub format: Format,
+    /// Loudest sample since the previous read (0..1), for a level meter.
+    pub peak: f32,
+    pub packets: u64,
+    /// Time since the last packet; a stream not heard for HEARD_KEEP is dropped from the list.
+    pub age_ms: u64,
+    #[serde(skip)]
+    last: Option<Instant>,
 }
+
+/// How long a silent stream stays in the heard list.
+const HEARD_KEEP: Duration = Duration::from_secs(10);
 
 fn note_heard(list: &Mutex<Vec<Heard>>, p: &Packet, from: SocketAddr, port: u16) {
     let mut l = list.lock().unwrap();
     let ip = from.ip().to_string();
-    if !l
-        .iter()
-        .any(|h| h.name == p.name && h.from == ip && h.port == port)
+    let pk = p.samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    let now = Some(Instant::now());
+    if let Some(h) = l
+        .iter_mut()
+        .find(|h| h.name == p.name && h.from == ip && h.port == port)
     {
+        (h.peak, h.packets, h.last) = (h.peak.max(pk), h.packets + 1, now);
+        (h.rate, h.channels, h.format) = (p.sample_rate, p.channels, p.format);
+    } else {
         l.push(Heard {
             name: p.name.clone(),
             from: ip,
@@ -110,8 +151,26 @@ fn note_heard(list: &Mutex<Vec<Heard>>, p: &Packet, from: SocketAddr, port: u16)
             rate: p.sample_rate,
             channels: p.channels,
             format: p.format,
+            peak: pk,
+            packets: 1,
+            age_ms: 0,
+            last: now,
         });
     }
+}
+
+/// The list as the UI sees it: streams silent for HEARD_KEEP dropped, ages filled in, peaks reset.
+pub(crate) fn heard_snapshot(list: &Mutex<Vec<Heard>>) -> Vec<Heard> {
+    let mut l = list.lock().unwrap();
+    l.retain(|h| h.last.is_none_or(|t| t.elapsed() < HEARD_KEEP));
+    l.iter_mut()
+        .map(|h| {
+            let mut o = h.clone();
+            o.age_ms = h.last.map_or(0, |t| t.elapsed().as_millis() as u64);
+            h.peak = 0.0;
+            o
+        })
+        .collect()
 }
 
 /// Listen on `port` for `dur` and list the VBAN audio streams heard. Fails if the port is busy
@@ -190,8 +249,17 @@ impl Reorder {
 pub(crate) struct RxStream {
     pub name: String,
     pub from: Option<IpAddr>,
-    /// Samples (interleaved stereo) to hold before playing: the jitter buffer.
+    /// Auto slot: a free strip waiting for a stream that no named entry takes. `from` and `name`
+    /// are filled in by `claim`; until then the slot accepts nothing.
+    pub auto: bool,
+    pub claimed: bool,
+    pub strip: usize,
+    /// Samples (interleaved stereo) to hold before playing: the jitter buffer, as adapted.
     pub prefill: usize,
+    /// The configured jitter buffer: the floor the adaptive one shrinks back to.
+    base_prefill: usize,
+    /// When the buffer last grew or shrank (or the stream started).
+    adapted: Instant,
     pub prod: HeapProd<f32>,
     pub stat: Stat,
     reorder: Reorder,
@@ -213,7 +281,12 @@ impl RxStream {
         RxStream {
             name,
             from,
+            auto: false,
+            claimed: false,
+            strip: 0,
             prefill,
+            base_prefill: prefill,
+            adapted: Instant::now(),
             prod,
             stat,
             reorder: Reorder::default(),
@@ -224,7 +297,41 @@ impl RxStream {
         }
     }
 
+    /// A free strip that an auto listener hands to the first new stream it hears. `from` is the
+    /// listener's sender filter.
+    pub fn auto_slot(
+        strip: usize,
+        from: Option<IpAddr>,
+        prefill: usize,
+        prod: HeapProd<f32>,
+        stat: Stat,
+    ) -> Self {
+        {
+            let mut st = stat.lock().unwrap();
+            (st.auto, st.strip) = (true, strip);
+        }
+        let mut s = RxStream::new(String::new(), from, prefill, prod, stat);
+        (s.auto, s.strip) = (true, strip);
+        s
+    }
+
+    fn claim(&mut self, p: &Packet, from: SocketAddr, port: u16, jitter_ms: u32, claims: &Claims) {
+        (self.claimed, self.name, self.from) = (true, p.name.clone(), Some(from.ip()));
+        let mut st = self.stat.lock().unwrap();
+        (st.claimed, st.name) = (true, p.name.clone());
+        claims.lock().unwrap().push(Claim {
+            strip: self.strip,
+            port,
+            name: p.name.clone(),
+            from: from.ip().to_string(),
+            jitter_ms,
+        });
+    }
+
     fn accepts(&self, p: &Packet, from: SocketAddr) -> bool {
+        if self.auto {
+            return self.claimed && self.name == p.name && self.from == Some(from.ip());
+        }
         (self.name.is_empty() || self.name == p.name) && self.from.is_none_or(|ip| ip == from.ip())
     }
 
@@ -269,22 +376,25 @@ impl RxStream {
             .flat_map(|f| [f[0], *f.get(1).unwrap_or(&f[0])])
             .collect();
         st.peak = st.peak.max(peak(&mono));
-        let (prod, hold, primed, prefill) = (
-            &mut self.prod,
-            &mut self.hold,
-            &mut self.primed,
-            self.prefill,
-        );
+        let (prod, hold, primed) = (&mut self.prod, &mut self.hold, &mut self.primed);
         // Ran dry (a gap longer than the jitter buffer, then the buffer found nearly empty): fill
         // it up again before playing, rather than feeding the mixer a trickle that crackles on
         // every late packet. A short gap with a low buffer is just a fast reader, not a stall.
-        let held = Duration::from_secs_f64((prefill / IN_CH) as f64 / rate as f64);
+        let held = Duration::from_secs_f64((self.prefill / IN_CH) as f64 / rate as f64);
+        let step = |ms: usize| (rate as usize * ms / 1000 * IN_CH).min(RING / 4);
         if *primed
             && gap > held.max(Duration::from_millis(5))
             && prod.occupied_len() < BLOCK * IN_CH
         {
             *primed = false;
+            // Stalled: the network (or the sender's CPU) needs a deeper buffer than set.
+            self.prefill = (self.prefill + step(GROW_MS)).min(step(MAX_MS).max(self.base_prefill));
+            self.adapted = now;
+        } else if self.prefill > self.base_prefill && now - self.adapted > SHRINK_AFTER {
+            self.prefill = self.prefill.saturating_sub(step(SHRINK_MS)).max(self.base_prefill);
+            self.adapted = now;
         }
+        let prefill = self.prefill;
         // Grown well past its target (the sender's clock runs a little fast, or a burst after
         // a stall): drop blocks until it is back, so the delay stays put instead of creeping up.
         let high = 2 * prefill.max(BLOCK * IN_CH) + 2 * BLOCK * IN_CH;
@@ -304,10 +414,13 @@ impl RxStream {
         });
         (st.lost, st.late) = (self.reorder.lost, self.reorder.late);
         st.buffer_ms = (self.prod.occupied_len() / IN_CH) as f32 * 1000.0 / rate as f32;
+        st.target_ms = (self.prefill / IN_CH) as f32 * 1000.0 / rate as f32;
     }
 }
 
-/// Receive on one socket and hand each packet to every stream that accepts it.
+/// Receive on one socket and hand each packet to every named stream that accepts it. A packet
+/// no named stream takes goes to the auto slot of its (sender, name), claiming a free one the
+/// first time; with none left it is dropped (the UI lists it as heard, without an input).
 pub(crate) fn receive(
     sock: &UdpSocket,
     running: &AtomicBool,
@@ -315,6 +428,8 @@ pub(crate) fn receive(
     rate: u32,
     mut streams: Vec<RxStream>,
     heard: &Mutex<Vec<Heard>>,
+    claims: &Claims,
+    jitter_ms: u32,
 ) {
     let port = sock.local_addr().map_or(0, |a| a.port());
     let mut buf = [0u8; 2048]; // max VBAN packet is 28 + 1436 bytes
@@ -327,8 +442,25 @@ pub(crate) fn receive(
         let Ok((n, from)) = got else { continue }; // read timeout
         let Ok(p) = decode(&buf[..n]) else { continue };
         note_heard(heard, &p, from, port);
-        for s in streams.iter_mut().filter(|s| s.accepts(&p, from)) {
+        let mut taken = false;
+        for s in streams.iter_mut().filter(|s| !s.auto && s.accepts(&p, from)) {
             s.take(&p, from, n, rate);
+            taken = true;
+        }
+        if !taken {
+            let i = streams
+                .iter()
+                .position(|s| s.auto && s.accepts(&p, from))
+                .or_else(|| {
+                    let i = streams.iter().position(|s| {
+                        s.auto && !s.claimed && s.from.is_none_or(|ip| ip == from.ip())
+                    })?;
+                    streams[i].claim(&p, from, port, jitter_ms, claims);
+                    Some(i)
+                });
+            if let Some(i) = i {
+                streams[i].take(&p, from, n, rate);
+            }
         }
         wake(waker);
     }
@@ -483,10 +615,17 @@ mod tests {
         rx.last = Some(Instant::now() - Duration::from_millis(200));
         send(&mut rx);
         assert_eq!(cons.occupied_len(), 0, "re-priming, not trickling");
-        for _ in 0..4 {
-            send(&mut rx);
+        for _ in 0..8 {
+            send(&mut rx); // the grown buffer (one step deeper) takes a few more packets to fill
         }
         assert!(cons.occupied_len() >= 4 * blk);
+        // That stall grew the buffer by one step (and a calm 10 s later it gives it back).
+        let grown = rx.prefill;
+        assert_eq!(grown, 4 * blk + 48_000 * GROW_MS / 1000 * IN_CH, "grew after the stall");
+        rx.adapted = Instant::now() - SHRINK_AFTER - Duration::from_secs(1);
+        send(&mut rx);
+        assert_eq!(rx.prefill, grown - 48_000 * SHRINK_MS / 1000 * IN_CH, "shrinks slowly");
+        assert!(rx.prefill >= rx.base_prefill);
         // Drained by a fast reader with packets still arriving on time: keep playing.
         cons.clear();
         send(&mut rx);
@@ -496,7 +635,7 @@ mod tests {
             send(&mut rx);
         }
         assert!(
-            cons.occupied_len() <= 10 * blk,
+            cons.occupied_len() <= 2 * rx.prefill + 2 * blk,
             "capped: {}",
             cons.occupied_len()
         );

@@ -49,6 +49,37 @@ impl Default for Gate {
     }
 }
 
+/// Per-output hiss filter: cuts everything above `cutoff_hz` by `cut_db` (a high shelf), which takes
+/// the white noise of a cheap amplifier or DAC down without muting the sound.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Hiss {
+    pub enabled: bool,
+    pub cutoff_hz: f32,
+    pub cut_db: f32,
+}
+
+impl Default for Hiss {
+    fn default() -> Self {
+        Hiss {
+            enabled: false,
+            cutoff_hz: 8000.0,
+            cut_db: 12.0,
+        }
+    }
+}
+
+impl Hiss {
+    fn band(&self) -> Band {
+        Band {
+            kind: BandKind::HighShelf,
+            freq: self.cutoff_hz,
+            gain_db: -self.cut_db.clamp(0.0, 40.0),
+            q: 0.707,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Comp {
@@ -394,6 +425,9 @@ pub struct Processor {
     chorus: Vec<Chorus>,
     bus_tone: [[[Biquad; 3]; OUT_CH]; BUSES],
     eq: [[[Biquad; 4]; OUT_CH]; BUSES],
+    hiss: [[[Biquad; 1]; OUT_CH]; BUSES],
+    bus_gate_env: [f32; BUSES],
+    bus_gate_gain: [f32; BUSES],
     lim_env: [f32; BUSES],
     strip_lim_env: [f32; STRIPS],
 }
@@ -411,6 +445,9 @@ impl Processor {
             chorus: (0..STRIPS).map(|_| Chorus::new(r)).collect(),
             bus_tone: Default::default(),
             eq: Default::default(),
+            hiss: Default::default(),
+            bus_gate_env: [0.0; BUSES],
+            bus_gate_gain: [0.0; BUSES],
             lim_env: [0.0; BUSES],
             strip_lim_env: [0.0; STRIPS],
         }
@@ -482,6 +519,24 @@ impl Processor {
                 }
                 for x in out.iter_mut() {
                     *x *= gain;
+                }
+                if bus.hiss.enabled {
+                    filter(&mut self.hiss[b][c], &[bus.hiss.band()], r, out);
+                }
+            }
+            // Noise gate: while nothing but noise is left on this output it fades to silence,
+            // and opens again within `attack_ms` of real sound.
+            if bus.gate.enabled {
+                let (att, rel) = (coef(bus.gate.attack_ms, r), coef(bus.gate.release_ms, r));
+                let thr = db_to_lin(bus.gate.threshold_db);
+                for k in 0..chans.first().map_or(0, |c| c.len()) {
+                    let m = chans.iter().fold(0.0f32, |m, c| m.max(c[k].abs()));
+                    follow(&mut self.bus_gate_env[b], m, 0.0, rel);
+                    let target = if self.bus_gate_env[b] >= thr { 1.0 } else { 0.0 };
+                    follow(&mut self.bus_gate_gain[b], target, att, rel);
+                    for c in chans.iter_mut() {
+                        c[k] *= self.bus_gate_gain[b];
+                    }
                 }
             }
             if g.limiting(b) {
@@ -625,6 +680,46 @@ mod tests {
         let out = process(&g, &vec![1.0; RATE as usize / 2]);
         let last = *out.last().unwrap();
         assert!((last - db_to_lin(-15.0)).abs() < 0.005, "got {last}");
+    }
+
+    /// Output gate: a noise floor under the threshold is silenced, real sound passes at full level,
+    /// and the gate opens again right after the noise.
+    #[test]
+    fn output_gate_removes_idle_noise_and_passes_sound() {
+        let mut g = routed();
+        g.buses[0].gate = Gate {
+            enabled: true,
+            threshold_db: -50.0,
+            attack_ms: 2.0,
+            release_ms: 100.0,
+        };
+        let hiss: Vec<f32> = sine(7_000.0, 0.001, 1.0); // -60 dB: under the threshold
+        assert!(tail_peak(&process(&g, &hiss)) < 1e-5, "idle noise gated");
+        let mut sig = hiss.clone();
+        sig.extend(sine(1_000.0, 0.5, 0.5));
+        let out = process(&g, &sig);
+        assert!(tail_peak(&out) > 0.45, "sound passes: {}", tail_peak(&out));
+        // Sound, then silence with noise under it: the gate closes again.
+        let mut sig = sine(1_000.0, 0.5, 0.3);
+        sig.extend(sine(7_000.0, 0.001, 1.0));
+        assert!(tail_peak(&process(&g, &sig)) < 1e-5, "closes after the sound");
+        // Off by default: the same noise passes untouched.
+        assert!(tail_peak(&process(&routed(), &hiss)) > 5e-4);
+    }
+
+    /// Hiss filter: highs go down by `cut_db`, the body of the sound stays.
+    #[test]
+    fn hiss_filter_cuts_highs_not_the_body() {
+        let mut g = routed();
+        g.buses[0].hiss = Hiss {
+            enabled: true,
+            cutoff_hz: 6_000.0,
+            cut_db: 18.0,
+        };
+        let high = tail_peak(&process(&g, &sine(14_000.0, 0.5, 0.5)));
+        let low = tail_peak(&process(&g, &sine(500.0, 0.5, 0.5)));
+        assert!(high < 0.5 * db_to_lin(-14.0), "highs cut: {high}");
+        assert!(low > 0.48, "body kept: {low}");
     }
 
     #[test]

@@ -177,8 +177,9 @@ const miniToneHTML = (kind, i) => `<div class="tone" role="group" aria-label="${
 
 function fxButton(kind, i, active) {
   const name = label(kind, i);
-  const what = kind === "strip" ? "tone, sound shaping, gate and compressor" : "tone, EQ and limiter";
-  return `<button class="icon-btn sm${active ? " active" : ""}" id="fxb-${kind}-${i}" data-fx="${kind}-${i}" aria-label="${name} details: ${what}" title="Details: ${what} (E)">${icon("sliders")}</button>`;
+  const what = kind === "strip" ? "tone, sound shaping, gate and compressor" : "tone, EQ, limiter, noise gate and hiss filter";
+  return `<button class="icon-btn sm${active ? " active" : ""}" id="fxb-${kind}-${i}" data-fx="${kind}-${i}" aria-label="${name} details: ${what}" title="Details: ${what} (E)">${icon("sliders")}</button>` +
+    `<button class="icon-btn sm" data-copyset="${kind}-${i}" aria-label="Copy settings from ${name}" title="Copy these settings to other inputs or outputs">${icon("copy")}</button>`;
 }
 
 function stripHTML(s, i) {
@@ -219,7 +220,7 @@ function busHTML(b, i) {
   return `<article class="ch bus${tagColor("bus", i) ? " tagged" : ""}" data-sel="bus-${i}"${offDev("bus", i) ? " data-off" : ""} aria-labelledby="bn${i}"${tagStyle("bus", i)}>
     <div class="ch-head"><h3 id="bn${i}">${BUS[i]}${tagName("bus", i) ? `<small class="ch-tag">${esc(tagName("bus", i))}</small>` : ""}</h3>${kindBadge("bus", i)}
       ${nets.length ? `<span class="net-tag" title="Also sent over the network to ${esc(nets.map((n) => n.to).join(", "))}">${icon("network")}VBAN</span>` : ""}
-      ${fxButton("bus", i, b.eq.enabled || b.limiter.enabled)}</div>
+      ${fxButton("bus", i, b.eq.enabled || b.limiter.enabled || b.gate.enabled || b.hiss.enabled)}</div>
     <label class="vh" for="dev-out-${i}">Output device for ${BUS[i]}</label>
     <select id="dev-out-${i}" class="dev${preset.outputs[i] ? "" : " none"}" data-out="${i}" title="${esc(busUsed(i) ? busName(i) : "No output device")}">${busSelectHTML(i)}</select>
     ${preset.outputs[i] ? `<small class="dev-full">${esc(preset.outputs[i])}</small>` : ""}
@@ -286,7 +287,31 @@ function inIssue(v, k) {
 }
 const outIssue = (v) => (/^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\]):\d{1,5}$/i.test(v.to) ? "" : "Use ip:port, for example 192.168.1.20:6980.");
 
+// An automatic listener: not one stream but a rule, "every stream on this port gets its own input".
+function autoInHTML(v, k) {
+  const id = (f) => `ni${k}-${f}`;
+  return `<article class="stream" aria-labelledby="${id("t")}">
+    <div class="stream-head"><h4 id="${id("t")}">Every stream${v.from ? ` from ${esc(v.from)}` : ""} → its own input</h4>
+      <button class="icon-btn sm" data-del="in-${k}" aria-label="Stop listening on port ${v.port}" title="Remove">${icon("trash")}</button></div>
+    <p class="muted">Each new stream (Spotify, desktop audio…) takes a free input and is remembered by name. Inputs it created are listed below.</p>
+    <div class="fields">
+      ${fieldHTML(id("port"), "Listen on port", `<input class="input mono" id="${id("port")}" type="number" min="1" max="65535" value="${v.port}" data-ni="${k}.port">`)}
+      ${fieldHTML(id("from"), "Sender IP", `<input class="input mono" id="${id("from")}" placeholder="Any sender" value="${esc(v.from)}" data-ni="${k}.from">`)}
+      ${fieldHTML(id("jit"), "Jitter buffer (ms)", `<input class="input mono" id="${id("jit")}" type="number" min="0" max="200" value="${v.jitter_ms}" data-ni="${k}.jitter_ms" title="Audio held back to ride out network hiccups">`)}
+    </div>
+  </article>`;
+}
+
+function addAuto(fields = {}) {
+  const v = { strip: 8, port: 6980, name: "", from: "", jitter_ms: 60, enabled: true, auto: true, ...fields };
+  if (preset.vban_in.some((o) => o.auto && o.port === v.port && o.from === v.from)) return toast("Already listening there.");
+  preset.vban_in.push(v);
+  renderAll();
+  restartIfRunning();
+}
+
 function streamInHTML(v, k) {
+  if (v.auto) return autoInHTML(v, k);
   const issue = inIssue(v, k);
   const id = (f) => `ni${k}-${f}`;
   return `<article class="stream" aria-labelledby="${id("t")}">
@@ -334,6 +359,16 @@ function renderNetwork() {
   renderBind(); // settings.js
 }
 
+// A stream's name (16 printable bytes) is what the receiving PC tells sources apart by, so each
+// outgoing stream gets its own: the source's name, with " 2", " 3"... when ours repeat.
+function uniqueStreamName(label, taken) {
+  const base = (label || "").replace(/[^ -~]/g, "").trim().slice(0, 16) || "OpenPotato";
+  let n = base, k = 2;
+  while (taken.has(n)) { const sfx = ` ${k++}`; n = base.slice(0, 16 - sfx.length) + sfx; }
+  return n;
+}
+const outNames = () => new Set(preset.vban_out.map((v) => v.name));
+
 const freeStrip = () => [5, 6, 7, 0, 1, 2, 3, 4].find((i) => !preset.inputs[i] && !netIn(i)) ?? 7;
 
 function addIn(fields = {}) {
@@ -347,7 +382,9 @@ let lastNet = new Map(); // "in-0" -> [bytes, time], for bitrate
 function drawNet(stats) {
   const now = performance.now();
   for (const n of stats) {
-    const key = `${n.dir}-${n.index}`;
+    // Streams an automatic listener took are saved as named entries; show them on that row.
+    const k = n.auto ? preset.vban_in.findIndex((v) => !v.auto && v.strip === n.strip) : n.index;
+    const key = `${n.dir}-${k}`;
     const pill = $(`#ns-${key}`);
     if (!pill) continue;
     const text = { waiting: "Waiting for audio", live: "Live", timeout: "No audio (timed out)", rate: `Wrong sample rate (${n.rate} Hz)`, error: "Send failed" }[n.state] ?? n.state;
@@ -361,7 +398,7 @@ function drawNet(stats) {
       `<div class="hmeter" aria-hidden="true"><i class="cover" style="transform:scaleX(${1 - f})"></i></div>` +
       `<span>${kbps >= 1000 ? (kbps / 1000).toFixed(2) + " Mb/s" : kbps.toFixed(0) + " kb/s"}</span>` +
       `<span>${n.packets} pkts</span><span>${n.lost} lost</span>` +
-      (n.dir === "in" ? `<span>${n.late} late</span><span>jitter ${n.jitter_ms.toFixed(2)} ms</span><span>buffer ${n.buffer_ms.toFixed(0)} ms</span>` : "") +
+      (n.dir === "in" ? `<span>${n.late} late</span><span>jitter ${n.jitter_ms.toFixed(2)} ms</span><span>buffer ${n.buffer_ms.toFixed(0)} ms</span><span title="Jitter buffer in force: it grows after a stall and shrinks back when calm">target ${n.target_ms.toFixed(0)} ms</span>` : "") +
       (n.peer && n.dir === "in" ? `<span title="Sender">from ${esc(n.peer)}</span>` : "") +
       (n.dir === "in" && n.channels ? `<span>${n.channels} ch ${n.format}</span>` : "") +
       (n.error && n.state === "error" ? `<span class="err">${esc(n.error)}</span>` : "");
@@ -534,6 +571,15 @@ function fxHTML(kind, i) {
     <section class="fx-sec${b.limiter.enabled ? "" : " off"}">${sw(`${p}.limiter.enabled`, "Limiter", b.limiter.enabled)}
       <p class="muted">Stops the output from ever going above the ceiling. Useful before a stream or recording.</p>
       ${slider(`${p}.limiter.ceiling_db`, "Ceiling", -24, 0, 0.5, b.limiter.ceiling_db, "dB")}</section>
+    <section class="fx-sec${b.gate.enabled ? "" : " off"}">${sw(`${p}.gate.enabled`, "Silence when idle (noise gate)", b.gate.enabled)}
+      <p class="muted">Cuts the output to silence while only noise is left, so idle hiss is gone, and opens the moment sound arrives. Some USB speakers also stop hissing once they get digital silence. “Learn” listens for 2 seconds: stop all playback first.</p>
+      <div class="row"><button class="btn sm" data-learn-floor="${i}">Learn noise floor</button><span class="muted" id="learn-${i}" role="status"></span></div>
+      ${slider(`${p}.gate.threshold_db`, "Threshold", -90, -20, 1, b.gate.threshold_db, "dB")}
+      ${slider(`${p}.gate.release_ms`, "Fade out", 20, 2000, 10, b.gate.release_ms, "ms")}</section>
+    <section class="fx-sec${b.hiss.enabled ? "" : " off"}">${sw(`${p}.hiss.enabled`, "Reduce hiss (cut the highs)", b.hiss.enabled)}
+      <p class="muted">Turns the very high frequencies down, where white noise lives. Lower the start frequency or raise the cut until the hiss fades.</p>
+      ${slider(`${p}.hiss.cutoff_hz`, "Cut above", 2000, 16000, 100, b.hiss.cutoff_hz, "Hz", true)}
+      ${slider(`${p}.hiss.cut_db`, "Cut by", 0, 40, 1, b.hiss.cut_db, "dB")}</section>
     <section class="fx-sec${b.auto_limit !== false ? "" : " off"}">${sw(`${p}.auto_limit`, "Protect speakers when boosted", b.auto_limit !== false)}
       <p class="muted">Turns a limiter on by itself while this output, or anything playing on it, is above 0 dB or has Loudness on, so boosting never clips. ${limBadge(i)}</p></section>`;
 }
@@ -592,8 +638,14 @@ function withDefaults(p) {
   p.strip_meta = Array.from({ length: 8 }, (_, i) => meta(p.strip_meta?.[i], { kind: "", name: "", app_exe: "", cable_instance: "", color: "" }));
   p.bus_meta = Array.from({ length: 8 }, (_, i) => meta(p.bus_meta?.[i], { kind: "", name: "", color: "" }));
   // 20 ms (the old default) crackles on a busy network; 60 ms is the new default.
-  for (const v of p.vban_in) { v.enabled ??= true; if (v.jitter_ms === 20) v.jitter_ms = 60; }
-  for (const v of p.vban_out) { v.enabled ??= true; v.strip ??= null; }
+  for (const v of p.vban_in) { v.enabled ??= true; v.auto ??= false; if (v.jitter_ms === 20) v.jitter_ms = 60; }
+  const taken = new Set();
+  for (const v of p.vban_out) {
+    v.enabled ??= true; v.strip ??= null;
+    // Earlier versions named every stream after the PC, which merges two sources into one input.
+    if (taken.has(v.name)) v.name = uniqueStreamName(v.strip != null ? p.strip_meta[v.strip].name || stripLabel(v.strip) : BUS[v.bus], taken);
+    taken.add(v.name);
+  }
   return p;
 }
 
@@ -619,9 +671,27 @@ for (const d of $$("dialog")) {
 }
 
 // Effect buttons light up while any effect on that channel is on.
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-learn-floor]");
+  if (!btn) return;
+  const i = +btn.dataset.learnFloor, g = preset.graph.buses[i], out = $(`#learn-${i}`);
+  if (!running) { out.textContent = "Turn audio on first."; return; }
+  btn.disabled = true; out.textContent = "Listening…";
+  const was = g.gate.enabled; g.gate.enabled = false; await pushGraph();
+  await invoke("meters"); // drop what built up before
+  let peak = 0;
+  for (let k = 0; k < 40; k++) { await new Promise((r) => setTimeout(r, 50)); peak = Math.max(peak, (await invoke("meters")).buses[i]); }
+  const db = peak > 1e-5 ? 20 * Math.log10(peak) : -90;
+  g.gate.threshold_db = Math.round(Math.min(-20, Math.max(-90, db + 6)));
+  g.gate.enabled = true; btn.disabled = false;
+  out.textContent = peak > 0.2 ? "Something is playing. Stop it and learn again." : `Noise floor ${db.toFixed(0)} dB. Threshold set to ${g.gate.threshold_db} dB.`;
+  if (peak > 0.2) { g.gate.enabled = was; }
+  await pushGraph(); save?.(); openFx("bus", i); $(`#learn-${i}`).textContent = out.textContent;
+});
+
 function syncFxBadges() {
   preset.graph.strips.forEach((s, i) => $(`[data-fx="strip-${i}"]`)?.classList.toggle("active", s.gate.enabled || s.comp.enabled));
-  preset.graph.buses.forEach((b, i) => $(`[data-fx="bus-${i}"]`)?.classList.toggle("active", b.eq.enabled || b.limiter.enabled));
+  preset.graph.buses.forEach((b, i) => $(`[data-fx="bus-${i}"]`)?.classList.toggle("active", b.eq.enabled || b.limiter.enabled || b.gate.enabled || b.hiss.enabled));
 }
 
 // First-run setup lives in setup.js (openSetup).
@@ -799,6 +869,9 @@ document.addEventListener("click", async (e) => {
     toggleMute(kind, +i);
   } else if (d.solo) {
     toggleSolo(+d.solo);
+  } else if (d.copyset) {
+    const [kind, i] = d.copyset.split("-");
+    copyDlg(kind, +i);
   } else if (d.fx) {
     const [kind, i] = d.fx.split("-");
     openFx(kind, +i);
@@ -887,8 +960,9 @@ $("#cables").addEventListener("click", async () => {
 });
 
 $("#add-in").addEventListener("click", () => addIn());
+$("#add-auto").addEventListener("click", () => addAuto());
 $("#add-out").addEventListener("click", () => {
-  preset.vban_out.push({ bus: HW, strip: null, to: "127.0.0.1:6980", name: "OpenPotato", format: "int16", channels: 2, enabled: true });
+  preset.vban_out.push({ bus: HW, strip: null, to: "127.0.0.1:6980", name: uniqueStreamName("OpenPotato", outNames()), format: "int16", channels: 2, enabled: true });
   renderAll();
   restartIfRunning();
   $(`#no${preset.vban_out.length - 1}-to`)?.focus();
@@ -1062,7 +1136,8 @@ async function statusLoop() {
   try {
     const st = await invoke("status");
     $("#my-ip").textContent = st.local_ip ?? "not on a network";
-    if (st.running) drawNet(st.net);
+    if (st.running) { drawNet(st.net); persistClaims(st.claims); }
+    drawListeners(st);
     if (st.running && st.heard.length && !$("#heard")._list) drawHeard(st.heard);
   } catch { /* ignore; next tick retries */ }
   setTimeout(statusLoop, 500);

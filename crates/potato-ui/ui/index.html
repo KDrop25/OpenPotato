@@ -95,6 +95,7 @@
       <section class="e-side" aria-labelledby="e-ins-h">
         <div class="e-side-head"><h3 id="e-ins-h">Inputs <small id="e-ins-n"></small></h3><button class="btn" id="e-add-in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Add input</span></button></div>
         <div class="e-list" id="e-ins"></div>
+        <div id="e-listen" class="e-listen"></div>
       </section>
       <div class="e-mid" aria-hidden="true"><svg class="i"><use href="#i-chev"/></svg><svg class="i"><use href="#i-chev"/></svg><svg class="i"><use href="#i-chev"/></svg></div>
       <section class="e-side" aria-labelledby="e-outs-h">
@@ -142,7 +143,7 @@
     </div>
     <div class="net-cols">
       <div>
-        <div class="sub-head"><h3>Incoming</h3><button class="btn sm" id="add-in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Add incoming stream</span></button></div>
+        <div class="sub-head"><h3>Incoming</h3><button class="btn sm" id="add-auto" title="Every stream that arrives gets its own input"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Listen for all streams</span></button><button class="btn sm" id="add-in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Add incoming stream</span></button></div>
         <div id="net-in" class="stack"></div>
         <div class="sub-head"><h3>Outgoing</h3><button class="btn sm" id="add-out"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Add outgoing stream</span></button></div>
         <div id="net-out" class="stack"></div>
@@ -299,6 +300,7 @@
 
 <div class="toasts" id="toasts" aria-live="polite" popover="manual"></div>
 <script src="groups.js"></script>
+<script src="copy.js"></script>
 <script src="app.js"></script>
 <script src="motion.js"></script>
 <script src="knob.js"></script>

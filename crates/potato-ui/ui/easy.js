@@ -50,7 +50,7 @@ const OUT_KIND = { device: ["speaker", "Speakers or headphones"], apps: ["phone"
 
 function stripSub(i) {
   const k = stripKind(i), v = netIn(i);
-  if (k === "network" && v) return `From ${v.from || "any PC"} · port ${v.port}`;
+  if (k === "network" && v) return `From ${(knownPeers.get(v.from) ? `${knownPeers.get(v.from)} (${v.from})` : v.from) || "any PC"} · port ${v.port}`;
   if (k === "device" && sMeta(i).name) return devName(preset.inputs[i]) || "No device";
   return IN_KIND[k][1];
 }
@@ -182,7 +182,7 @@ function openMenu(btn) {
   menuFor = { kind, i, btn };
   const item = (act, ic, text, cls = "") => `<button role="menuitem" tabindex="-1" class="${cls}" data-act="${act}">${icon(ic)}<span>${text}</span></button>`;
   menu.innerHTML = item("tone", "sliders", "Tone…") + (kind === "strip" ? item("plays", "speaker", "Plays on…") : "") +
-    item("send", "network", "Send over network…") + item("rename", "edit", "Name and colour…") + (isSystem(kind, i) ? "" : `<hr>` + item("remove", "trash", "Remove", "danger"));
+    item("send", "network", "Send over network…") + item("copy", "copy", "Copy settings…") + item("rename", "edit", "Name and colour…") + (isSystem(kind, i) ? "" : `<hr>` + item("remove", "trash", "Remove", "danger"));
   menu.setAttribute("aria-label", btn.getAttribute("aria-label"));
   menu.showPopover();
   btn.setAttribute("aria-expanded", "true");
@@ -208,7 +208,7 @@ menu.addEventListener("click", (e) => {
   const { kind, i, btn } = menuFor;
   menu.hidePopover();
   btn.focus(); // dialogs return focus here
-  ({ tone: toneDlg, plays: playsDlg, send: sendDlg, rename: renameDlg, remove: removeCard })[t.dataset.act](kind, i);
+  ({ tone: toneDlg, plays: playsDlg, send: sendDlg, copy: copyDlg, rename: renameDlg, remove: removeCard })[t.dataset.act](kind, i);
 });
 
 // ---------- Easy dialog (add, tone, plays on, send, rename) ----------
@@ -302,11 +302,13 @@ function netInStep() {
   openDlg("Add a network stream", `${backBtn("add-in")}
     <section class="stack"><div class="row"><h3>Streams arriving here</h3><span class="spacer"></span><button class="btn sm" data-act="net-scan">${icon("radar")}<span>Find</span></button></div><div id="e-heard" class="heard"></div></section>
     <section class="stack"><div class="row"><h3>OpenPotato PCs</h3><span class="spacer"></span><button class="btn sm" data-act="net-peers">${icon("radar")}<span>Search</span></button></div><div id="e-peers" class="heard"></div></section>
+    <section class="stack"><div class="row"><h3>Everything arriving here</h3><span class="spacer"></span><button class="btn sm" data-act="net-auto">${icon("plus")}<span>Listen</span></button></div><p class="muted">Each source another PC sends (Spotify, desktop audio…) gets its own input.</p></section>
     <form class="stack" data-form="net-in"><h3>Or enter it yourself</h3><div class="fields">
       <div class="field"><label for="en-port">Port</label><input class="input mono" id="en-port" name="port" type="number" min="1" max="65535" value="6980" required></div>
-      <div class="field"><label for="en-name">Stream name</label><input class="input" id="en-name" name="name" maxlength="16" placeholder="Any stream"></div>
+      <div class="field"><label for="en-name">Stream name</label><input class="input" id="en-name" name="name" maxlength="16" placeholder="Every stream, each as its own input"></div>
       <div class="field"><label for="en-from">Sender IP</label><input class="input mono" id="en-from" name="from" placeholder="Any sender" aria-describedby="en-err"></div>
     </div><span class="err" id="en-err" role="alert"></span><div class="dlg-actions"><button class="btn primary">Add stream</button></div></form>`, "[data-act=net-scan]");
+  liveHeard();
 }
 
 function netOutStep() {
@@ -326,6 +328,7 @@ const sendFields = (v) => `<div class="field"><label for="es-to">Address (IP:por
 // Rows for vban_scan / peers results. what: "heard" | "peer-in" | "peer-out" | "peer-fill"
 function drawFound(box, list, what, empty) {
   dlgData[what] = list;
+  if (what.startsWith("peer")) for (const p of list) knownPeers.set(p.ip, p.name);
   const b = $(`#${box}`);
   if (!b) return;
   const btn = { heard: "Add", "peer-in": "Listen to this PC", "peer-out": "Send here", "peer-fill": "Use" }[what];
@@ -413,14 +416,30 @@ async function addToApps() {
   done("Apps now hear this mix as your microphone (OpenPotato Mic).");
 }
 
+// Listen for every stream a PC (or anyone) sends: each source becomes its own input as it is
+// heard (net.rs claims a free input, persistClaims below saves it). No input is used up here.
+async function addNetListener(fields, label) {
+  const v = { strip: 8, port: 6980, name: "", from: "", jitter_ms: 60, enabled: true, auto: true, ...fields };
+  const issue = v.from && !/^[0-9a-f.:]+$/i.test(v.from) ? "Sender must be an IP address, or empty for any." : "";
+  if (issue) { if ($("#en-err")) $("#en-err").textContent = issue; else toast(issue, { kind: "err" }); return; }
+  if (preset.vban_in.some((o) => o.auto && o.port === v.port && o.from === v.from)) return done("Already listening there.");
+  // An older "any stream" input from the same sender merges its sources into one; it would take
+  // every packet before the listener does, so it is replaced (its sources come back as inputs).
+  const merged = preset.vban_in.filter((o) => !o.auto && !o.name && o.port === v.port && (!v.from || o.from === v.from));
+  try { for (const o of merged) await releaseStrip(o.strip); } catch (e) { return toast(`Couldn't change ${stripLabel(merged[0].strip)}: ${e}`, { kind: "err" }); }
+  await change(() => { for (const o of merged) clearStrip(o.strip); preset.vban_in.push(v); }, false);
+  done(`Listening ${label ? `to ${label}` : "for every stream"} on port ${v.port}. Each source it sends appears here as its own input.${merged.length ? " The merged input it replaces is gone." : ""}`);
+}
+
 async function addNetIn(fields, name) {
+  if (!fields.name) return addNetListener(fields, name);
   const at = target(), i = slotFor(at);
   if (i === undefined) return full("inputs");
-  const v = { strip: i, port: 6980, name: "", from: "", jitter_ms: 60, enabled: true, ...fields };
+  const v = { strip: i, port: 6980, name: "", from: "", jitter_ms: 60, enabled: true, auto: false, ...fields };
   const issue = v.from && !/^[0-9a-f.:]+$/i.test(v.from) ? "Sender must be an IP address, or empty for any." : "";
   if (issue) { if ($("#en-err")) $("#en-err").textContent = issue; else toast(issue, { kind: "err" }); return; }
   try { await releaseStrip(at); } catch (e) { return toast(`Couldn't change ${stripLabel(i)}: ${e}`, { kind: "err" }); }
-  await change(() => { preset.vban_in.push(v); putStrip(i, null, { kind: "network", name: name || v.name || "Network stream" }); }, at === undefined);
+  await change(() => { preset.vban_in.push(v); putStrip(i, null, { kind: "network", name: uniqueInputName(name || v.name || "Network stream", v.from) }); }, at === undefined);
   done(`Listening for ${name || v.name || "a stream"} on port ${v.port}.`);
 }
 
@@ -429,7 +448,7 @@ async function addNetOut(to, format, name) {
   if (issue) { $("#es-err").textContent = issue; $("#es-to")?.setAttribute("aria-invalid", "true"); return; }
   const b = freeSlot(busUsed, true);
   if (b === undefined) return full("outputs");
-  const stream = await myStreamName();
+  const stream = uniqueStreamName(await myStreamName(), outNames());
   await change(() => {
     preset.vban_out.push({ bus: b, strip: null, to, name: stream, format, channels: 2, enabled: true });
     putBus(b, null, { kind: "network", name: name || to });
@@ -657,7 +676,15 @@ dlg.addEventListener("click", async (e) => {
       const what = form?.dataset.form === "send" ? "peer-fill" : $("[data-form=net-out]") ? "peer-out" : "peer-in";
       return find(t, "peers", { bind: preset.bind_ip ?? "" }, "e-peers", what, "No other OpenPotato PCs found. They need “Let other PCs find this one” turned on.");
     }
-    case "pick-heard": { const h = dlgData.heard[v]; return addNetIn({ port: h.port, name: h.name, from: h.from }); }
+    case "copy-apply": return applyCopyDlg();
+    case "net-auto": return addNetListener({ port: 6980 });
+    case "listen-del": {
+      const k = +v, who = preset.vban_in[k]?.from || "any PC";
+      await change(() => preset.vban_in.splice(k, 1), false);
+      return toast(`Stopped listening for new streams from ${who}. Inputs already created stay.`);
+    }
+    case "heard-all": return addAllHeard();
+    case "pick-heard": { const h = dlgData.heard.find((x) => x.key === v) ?? dlgData.heard[v]; return addNetIn({ port: h.port, name: h.name, from: h.from }, h.name); }
     case "pick-peer-in": { const p = dlgData["peer-in"][v]; return addNetIn({ from: p.ip, port: p.vban_port ?? 6980 }, p.name); }
     case "pick-peer-out": { const p = dlgData["peer-out"][v]; return addNetOut(`${p.ip}:${p.vban_port ?? 6980}`, $("#es-fmt").value, p.name); }
     case "pick-peer-fill": { const p = dlgData["peer-fill"][v]; $("#es-to").value = `${p.ip}:${p.vban_port ?? 6980}`; return $("#es-to").focus(); }
@@ -708,7 +735,7 @@ dlg.addEventListener("submit", async (e) => {
     if (issue) return $("#es-to").focus();
     const k = +d.k, old = preset.vban_out[k];
     const v = { ...old, bus: kind === "bus" ? i : 0, strip: kind === "strip" ? i : null, to, format: val("format"), channels: 2, enabled: f.elements.on.checked,
-      name: old?.name ?? await myStreamName() };
+      name: old?.name ?? uniqueStreamName(kind === "strip" ? cardName(kind, i) : await myStreamName(), outNames()) };
     if (k >= 0) preset.vban_out[k] = v; else preset.vban_out.push(v);
     renderAll();
     restartIfRunning();
@@ -775,4 +802,131 @@ async function initEasy() {
   renderEasy();
   pollDefaults(true);
   easyPoll();
+}
+
+
+// An input's label: the stream name, with the sender after it when another input already has it.
+const uniqueInputName = (name, from) => (usedStrips().some((j) => stripName(j) === name) ? `${name} · ${knownPeers.get(from) ?? from}`.slice(0, 40) : name);
+
+// ---------- Streams heard by automatic listeners ----------
+// The engine hands each new (sender, stream name) a free input; save it as a named entry so its
+// volume, mute, EQ, routing and jitter come back after a restart (which binds the same input).
+function persistClaims(claims) {
+  let changed = false;
+  for (const c of claims) {
+    if (preset.vban_in.some((v) => !v.auto && v.strip === c.strip && v.name === c.name && v.from === c.from)) continue;
+    if (preset.inputs[c.strip] || preset.vban_in.some((v) => !v.auto && v.strip === c.strip)) continue; // taken meanwhile
+    preset.vban_in.push({ strip: c.strip, port: c.port, name: c.name, from: c.from, jitter_ms: c.jitter_ms, enabled: true, auto: false });
+    putStrip(c.strip, null, { kind: "network", name: uniqueInputName(c.name || "Unnamed stream", c.from) });
+    if (mode === "easy") for (const b of usedBuses()) if (!isEcho(c.strip, b)) preset.graph.strips[c.strip].routes[b] = true;
+    changed = true;
+  }
+  if (changed) { renderAll(); pushGraph(); }
+}
+
+// Silent network inputs step back (grey, "No audio"); streams that found no free input are listed.
+let listenSig = "";
+function drawListeners(st) {
+  for (const n of st.net) {
+    if (n.dir !== "in" || (n.auto && !n.claimed)) continue;
+    $(`[data-ch="strip-${n.strip}"]`)?.toggleAttribute("data-idle", n.state === "timeout" || n.state === "waiting");
+  }
+  const rows = preset.vban_in.map((v, k) => [v, k]).filter(([v]) => v.auto && v.enabled !== false).map(([v, k]) => {
+    const lost = st.heard.filter((h) => h.port === v.port && (!v.from || h.from === v.from)
+      && !preset.vban_in.some((o) => !o.auto && o.port === h.port && o.name === h.name && (!o.from || o.from === h.from)));
+    const warn = st.running && lost.length && !st.claims.some((c) => lost.some((h) => h.name === c.name && h.from === c.from)) ? lost : [];
+    return `<div class="listen${warn.length ? " warn" : ""}"><span>${icon("network")} Listening for streams from ${esc(v.from || "any PC")} (port ${v.port}); each appears here as its own input.${
+      warn.length ? ` <strong>No free input for ${esc(warn.map((h) => h.name || "(unnamed)").join(", "))}.</strong> Remove an input to make room.` : ""}</span>
+      <button class="btn sm" data-act="listen-del" data-v="${k}" aria-label="Stop listening for streams from ${esc(v.from || "any PC")}">Stop</button></div>`;
+  });
+  const html = rows.join("");
+  if (html !== listenSig) { listenSig = html; $("#e-listen").innerHTML = html; }
+}
+
+
+// ---------- Copy settings (copy.js) ----------
+// One input or output's preferences onto others, with a preview of what changes and an Undo.
+const copyRules = { canRoute: (s, b) => !isEcho(s, b) };
+const copyLabel = Object.fromEntries(COPY_PARTS.map((x) => [x.id, x.label]));
+function copyDlg(kind, i) {
+  dlgData.copy = { kind, i };
+  const parts = COPY_PARTS.filter((x) => x.on.includes(kind));
+  const others = [...usedStrips().map((j) => ["strip", j]), ...usedBuses().map((j) => ["bus", j])].filter(([k, j]) => !(k === kind && j === i));
+  openDlg(`Copy settings from ${cardName(kind, i)}`, `
+    <p class="muted">Names, devices and network addresses are never copied. Between an input and an output only volume, tone and loudness apply.</p>
+    <fieldset class="stack"><legend class="label">What to copy</legend>${parts.map((x) => `<label class="check"><input type="checkbox" data-copy="part" value="${x.id}" checked><span>${esc(x.label)}</span></label>`).join("")}</fieldset>
+    <fieldset class="stack"><legend class="label">Copy to</legend>${others.map(([k, j]) => `<label class="check"><input type="checkbox" data-copy="to" value="${k}-${j}"><span>${esc(cardName(k, j))} <small class="muted">${k === "strip" ? "input" : "output"}</small></span></label>`).join("") || `<p class="muted">There is nothing else to copy to.</p>`}</fieldset>
+    <div id="e-copy-prev" class="note" role="status" aria-live="polite"></div>
+    <div class="dlg-actions"><button class="btn primary" data-act="copy-apply" disabled>Copy</button></div>`, "[data-copy=to]");
+  drawCopyPreview();
+}
+function copySel() {
+  const d = $("#e-dlg-body");
+  return { parts: $$("[data-copy=part]:checked", d).map((c) => c.value), targets: $$("[data-copy=to]:checked", d).map((c) => c.value.split("-")).map(([k, j]) => [k, +j]) };
+}
+function drawCopyPreview() {
+  const { kind, i } = dlgData.copy, { parts, targets } = copySel();
+  const pv = previewCopy(preset, kind, i, targets, parts, copyRules), n = pv.filter((r) => r.parts.length).length;
+  $("#e-copy-prev").innerHTML = pv.length ? pv.map((r) => `<div><strong>${esc(cardName(r.kind, r.i))}</strong>: ${r.parts.length ? r.parts.map((id) => esc(copyLabel[id])).join(", ") : "nothing changes"}</div>`).join("") : "Pick where to copy to.";
+  const b = $("[data-act=copy-apply]");
+  b.disabled = !n;
+  b.textContent = n ? `Copy to ${n} ${n === 1 ? "item" : "items"}` : "Copy";
+}
+$("#e-dlg").addEventListener("change", (e) => { if (e.target.closest("[data-copy]") && dlgData.copy) drawCopyPreview(); });
+async function applyCopyDlg() {
+  const { kind, i } = dlgData.copy, { parts, targets } = copySel(), snap = copySnapshot(preset);
+  const res = applyCopy(preset, kind, i, targets, parts, copyRules).filter((r) => r.parts.length);
+  if (!res.length) return;
+  const net = res.some((r) => r.parts.some((p) => p === "jitter" || p === "send")); // these need the engine restarted
+  const refresh = async () => { renderAll(); await pushGraph(); if (net) await restartIfRunning(); };
+  if (dlg.open) dlg.close();
+  await refresh();
+  toast(`Copied ${cardName(kind, i)}'s settings to ${res.length} ${res.length === 1 ? "item" : "items"}`, {
+    action: "Undo", ms: 12000, onAction: async () => { copyRestore(preset, snap); await refresh(); toast("Copy undone"); },
+  });
+}
+
+
+// ---------- Streams arriving here: one live row per stream ----------
+// One row per (sender, port, stream name): its level and channels, greyed when it goes quiet and
+// dropped after a while. Scans port 6980 (or, while a session already listens there, reads what
+// that session hears) until the dialog closes.
+const knownPeers = new Map(); // sender IP -> PC name, from OpenPotato PC searches
+const heardKey = (h) => `${h.from}|${h.port}|${h.name}`;
+const heardAdded = (h) => preset.vban_in.some((v) => v.enabled !== false && v.port === h.port && (v.auto ? !v.from || v.from === h.from
+  : (!v.name || v.name === h.name) && (!v.from || v.from === h.from)));
+async function liveHeard() {
+  const token = (dlgData.live = Symbol()), rows = new Map(), bind = preset.bind_ip ?? "";
+  invoke("peers", { bind }).then((l) => { if (dlgData.live === token) drawFound("e-peers", l, "peer-in", "No other OpenPotato PCs found. They need “Let other PCs find this one” turned on."); }).catch(() => {});
+  while (dlgData.live === token && dlg.open && $("#e-heard")) {
+    let list, scanned = true;
+    try { list = await invoke("vban_scan", { port: 6980, bind }); }
+    catch { scanned = false; list = ((await invoke("status").catch(() => null))?.heard ?? []).filter((h) => h.port === 6980 && h.age_ms < 1500); }
+    if (dlgData.live !== token || !$("#e-heard")) return;
+    const now = performance.now();
+    for (const h of list) rows.set(heardKey(h), { ...h, key: heardKey(h), seen: now });
+    for (const [k, r] of rows) if (now - r.seen > 10000) rows.delete(k);
+    dlgData.heard = [...rows.values()].sort((a, b) => a.name.localeCompare(b.name) || a.from.localeCompare(b.from));
+    drawLiveHeard(now);
+    if (!scanned) await new Promise((r) => setTimeout(r, 500));
+  }
+}
+function drawLiveHeard(now) {
+  const rows = dlgData.heard ?? [], box = $("#e-heard");
+  if (!box) return;
+  const free = rows.filter((h) => !heardAdded(h));
+  box.innerHTML = rows.length ? (free.length > 1 ? `<div class="row"><span class="spacer"></span><button type="button" class="btn sm" data-act="heard-all">${icon("plus")}<span>Add all ${free.length}</span></button></div>` : "") +
+    rows.map((h) => {
+      const idle = now - h.seen > 3000, who = knownPeers.get(h.from), added = heardAdded(h);
+      return `<div class="heard-item${idle ? " idle" : ""}"><div><strong>${esc(h.name || "(unnamed)")}</strong>${idle ? ` <small class="muted">no audio</small>` : ""}<br>
+        <span class="mono muted">${esc(who ? `${who} · ${h.from}` : h.from)} → :${h.port} · ${h.channels} ch</span>
+        <div class="hmeter" aria-hidden="true"><i class="cover" style="transform:scaleX(${1 - (idle ? 0 : levelFrac(h.peak))})"></i></div></div>
+        ${added ? `<span class="muted">Added</span>` : `<button type="button" class="btn sm" data-act="pick-heard" data-v="${esc(h.key)}">Add</button>`}</div>`;
+    }).join("") : `<p class="muted">Listening on port 6980… Nothing is arriving yet. The other PC must send to this PC's address.</p>`;
+}
+async function addAllHeard() {
+  for (const h of (dlgData.heard ?? []).filter((x) => !heardAdded(x))) {
+    if (slotFor(target()) === undefined && h.name) { toast("No free input for the rest. Remove one first.", { kind: "err" }); return; }
+    await addNetIn({ port: h.port, name: h.name, from: h.from }, h.name);
+  }
 }

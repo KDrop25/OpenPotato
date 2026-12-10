@@ -286,6 +286,8 @@ struct Status {
     host_name: String,
     net: Vec<NetStat>,
     heard: Vec<Heard>,
+    /// Inputs that automatic listeners gave to new streams; the UI saves them in the preset.
+    claims: Vec<potato_io::Claim>,
 }
 
 /// Engine state and live VBAN stream stats (the UI polls this a few times a second).
@@ -300,6 +302,7 @@ fn status(app: State<App>) -> Cmd<Status> {
         host_name: discover::host_name(),
         net: eng.as_ref().map_or_else(Vec::new, Engine::net_stats),
         heard: eng.as_ref().map_or_else(Vec::new, Engine::heard),
+        claims: eng.as_ref().map_or_else(Vec::new, Engine::claims),
     })
 }
 

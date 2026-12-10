@@ -639,15 +639,15 @@ document.addEventListener("click", async (e) => {
     t.lastElementChild.textContent = "Search";
   } else if (t.dataset.psend) {
     const p = peers[+t.dataset.psend], bus = +$(`#pb-${t.dataset.psend}`).value;
-    const name = await myStreamName();
+    const name = uniqueStreamName(await myStreamName(), outNames());
     preset.vban_out.push({ bus, strip: null, to: `${p.ip}:${p.vban_port}`, name, format: "int16", channels: 2, enabled: true });
     renderAll();
     restartIfRunning();
     toast(`Sending ${BUS[bus]} to ${p.name}. On ${p.name}, press Find incoming streams, then Add.`);
   } else if (t.dataset.plisten) {
     const p = peers[+t.dataset.plisten];
-    addIn({ from: p.ip, name: "" });
-    toast(`Listening to ${p.name} on ${stripLabel(preset.vban_in.at(-1).strip)}. Change the input in the stream's settings if you like.`);
+    addAuto({ from: p.ip, port: p.vban_port ?? 6980 });
+    toast(`Listening to ${p.name}. Each source it sends gets its own input.`);
   }
 });
 document.addEventListener("change", (e) => {

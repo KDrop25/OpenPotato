@@ -30,7 +30,7 @@ use windows::{
                 StructuredStorage::PropVariantToStringAlloc, CLSCTX_ALL, COINIT_MULTITHREADED,
                 STGM_READ,
             },
-            Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE},
+            Threading::{GetExitCodeProcess, WaitForSingleObject},
         },
         UI::{
             Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
@@ -441,6 +441,11 @@ fn wait_endpoints(instance: &str, name: &str) -> Res<Cable> {
 /// Entry point for `OpenPotato.exe --cable <verb> --out <file> <args...>` (run
 /// elevated). Writes `{"ok": [...]}` or `{"error": "..."}` to the out file.
 pub fn cli(args: &[String]) -> i32 {
+    // This helper runs as administrator, which a normal-user installer cannot close: never let it linger.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(180));
+        std::process::exit(3);
+    });
     let out = args
         .iter()
         .position(|a| a == "--out")
@@ -532,7 +537,8 @@ fn elevated(args: &[String]) -> Res<serde_json::Value> {
     unsafe {
         ShellExecuteExW(&mut info)
             .map_err(|_| "Windows did not allow it (the admin prompt was declined)".to_string())?;
-        WaitForSingleObject(info.hProcess, INFINITE);
+        // Never wait forever: a stuck elevated helper must not keep this app (or the installer) hostage.
+        WaitForSingleObject(info.hProcess, 240_000);
         let mut code = 0u32;
         let _ = GetExitCodeProcess(info.hProcess, &mut code);
         let _ = CloseHandle(info.hProcess);

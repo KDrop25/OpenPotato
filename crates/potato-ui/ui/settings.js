@@ -149,6 +149,8 @@ const parseMember = (k) => (k[0] === "r" ? (([s, b]) => ({ kind: "route", strip:
 function setPaneHTML() {
   switch (setTab) {
     case "general": return `<div class="set-card">
+        <label class="switch"><span>Turn audio on when OpenPotato opens</span><input type="checkbox" role="switch" id="set-autoaudio"${store.get("op.autoAudio", true) ? " checked" : ""}></label>
+        <p class="hint">OpenPotato starts mixing as soon as it opens (or when Windows starts it), so you don't have to press the power button.</p>
         <label class="switch"><span>Keep running in the tray when I close the window</span><input type="checkbox" role="switch" id="set-tray"${store.get("op.tray", true) ? " checked" : ""}></label>
         <p class="hint">Audio keeps playing. Click the OpenPotato icon near the clock to open it again, or right-click it to quit.</p></div>
       ${pcSound.auto === null ? "" : `<div class="set-card"><label class="switch"><span>Start OpenPotato when I sign in</span><input type="checkbox" role="switch" id="set-auto"${pcSound.auto ? " checked" : ""}></label>
@@ -237,7 +239,10 @@ hkBody.addEventListener("change", (e) => {
     b.target = t.value;
     if (!actionsFor(b.target).includes(b.action)) b.action = actionsFor(b.target)[0];
   } else if (d.hka) hk.binds[+d.hka].action = t.value;
-  else if (t.id === "set-tray") {
+  else if (t.id === "set-autoaudio") {
+    store.set("op.autoAudio", t.checked);
+    return;
+  } else if (t.id === "set-tray") {
     store.set("op.tray", t.checked);
     invoke("set_close_to_tray", { on: t.checked }).catch(() => {});
     return;
@@ -528,8 +533,8 @@ function mixerState() {
   };
   return {
     running,
-    strips: g.strips.map((_, i) => i).filter((i) => inUse("strip", i)).map((i) => ch("strip", i)),
-    buses: BUS.map((_, i) => i).filter((i) => inUse("bus", i)).map((i) => ch("bus", i)),
+    strips: shownSlots("strip", true).map((i) => ch("strip", i)), // in the order shown on the PC
+    buses: shownSlots("bus", true).map((i) => ch("bus", i)),
     names: { strips: g.strips.map((_, i) => ch("strip", i).name), buses: BUS.map((_, i) => ch("bus", i).name) },
     groups: (preset.groups ?? []).map((x) => ({ id: x.id, name: x.name, level_db: r1(x.level_db ?? 0), muted: groupMuted(g, x) })),
   };

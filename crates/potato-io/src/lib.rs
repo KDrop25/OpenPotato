@@ -1181,6 +1181,61 @@ mod tests {
             .port()
     }
 
+    /// Overlapping named inputs: a stream goes to ONE input. An "everything from this PC" entry plus
+    /// a single-stream entry (and an identical duplicate of it) must not play the stream twice.
+    #[test]
+    fn overlapping_inputs_never_play_a_stream_twice() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        let in_port = free_port();
+        let mut preset = Preset::default();
+        let from = "127.0.0.1".to_string();
+        for (strip, name) in [(0, ""), (1, "Spotify"), (2, "Spotify")] {
+            preset.vban_in.push(VbanIn {
+                strip,
+                port: in_port,
+                name: name.into(),
+                from: from.clone(),
+                jitter_ms: 0,
+                ..Default::default()
+            });
+        }
+        let to = rx.local_addr().unwrap().to_string();
+        for strip in 0..3 {
+            preset.vban_out.push(VbanOut { strip: Some(strip), to: to.clone(), name: format!("o{strip}"), ..Default::default() });
+        }
+        preset.bind_ip = "127.0.0.1".into();
+        let engine = Engine::start(Arc::new(Shared::new(preset.graph)), &preset).unwrap();
+        let a = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dest = SocketAddr::from(([127, 0, 0, 1], in_port));
+        let mut seen: std::collections::HashMap<String, std::collections::BTreeSet<u32>> = Default::default();
+        let mut buf = [0u8; 2048];
+        for counter in 0..80u32 {
+            for (name, v) in [("Spotify", 0.1f32), ("Desktop audio", 0.2)] {
+                let pkt = potato_vban::Packet {
+                    sample_rate: DEFAULT_RATE,
+                    channels: 1,
+                    format: potato_core::Format::Float32,
+                    name: name.into(),
+                    counter,
+                    samples: vec![v; BLOCK],
+                };
+                potato_vban::send(&a, dest, &pkt).unwrap();
+            }
+            while let Ok(n) = rx.recv(&mut buf) {
+                let p = potato_vban::decode(&buf[..n]).unwrap();
+                if let Some(x) = p.samples.iter().find(|&&x| x != 0.0) {
+                    seen.entry(p.name).or_default().insert((x * 100.0).round() as u32);
+                }
+            }
+        }
+        drop(engine);
+        let get = |o: &str| seen.get(o).map(|s| s.iter().copied().collect::<Vec<_>>()).unwrap_or_default();
+        assert_eq!(get("o1"), [10], "the named entry plays only Spotify: {seen:?}");
+        assert_eq!(get("o0"), [20], "the catch-all plays only what nothing else takes: {seen:?}");
+        assert!(get("o2").is_empty(), "an identical duplicate plays nothing: {seen:?}");
+    }
+
     /// One automatic listener: each new (sender, stream name) gets its own input, a second
     /// sender using the same name gets another, and a named entry still wins over the listener.
     #[test]

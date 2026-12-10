@@ -17,10 +17,14 @@ let defAt = 0;
 const DRIVER_NOTE = "The OpenPotato cable driver is needed for apps and PC sound.";
 const EMPTY_S = { kind: "", name: "", app_exe: "", cable_instance: "", color: "" }, EMPTY_B = { kind: "", name: "", color: "" };
 
+// The Advanced mixer lays out 8 channel strips side by side; narrower than this they get cramped.
+const ADVANCED_MIN_WIDTH = 1100;
+const applyMinWidth = () => invoke("set_min_width", { width: mode === "advanced" ? ADVANCED_MIN_WIDTH : 640 }).catch(() => {});
 function setMode(m) {
   mode = m;
   store.set("op.mode", m);
   document.body.dataset.mode = m;
+  applyMinWidth();
   syncModeButton();
   renderAll();
   if (m === "easy") easyPoll();
@@ -82,6 +86,8 @@ function linkNew(oldS, oldB) {
 async function change(fn, link = true) {
   const s = usedStrips(), b = usedBuses();
   fn();
+  // New inputs and outputs (including auto-claimed streams) join the end of the list.
+  for (const i of ALL) { if (stripUsed(i) && !s.includes(i)) moveToEnd("strip", i); if (busUsed(i) && !b.includes(i)) moveToEnd("bus", i); }
   if (link) linkNew(s, b);
   morph(renderAll); // motion.js: cards slide in and out
   await pushGraph();
@@ -122,7 +128,7 @@ function cardHTML(kind, i) {
   const id = `ec-${kind}-${i}`;
   return `<article class="ec${tagColor(kind, i) ? " tagged" : ""}" data-ch="${kind}-${i}"${s ? ` data-solo="${o.solo}"` : ""}${offDev(kind, i) ? " data-off" : ""} aria-labelledby="${id}-n"${tagStyle(kind, i)}>
     <div class="ec-head">
-      <span class="ec-ico" draggable="true" data-drag="${kind}-${i}" title="Drag to reorder" aria-hidden="true">${icon(ic)}</span>
+      ${gripButton(kind, i, name)}<span class="ec-ico" aria-hidden="true">${icon(ic)}</span>
       <div class="ec-t"><h4 id="${id}-n" title="${esc(name)}">${esc(name)}</h4><small>${esc(s ? stripSub(i) : busSub(i))}</small></div>
       ${sendsOf(kind, i).map(([v, k]) => `<button class="net-pill" id="${id}-ns${k}" role="switch" data-netsw="${k}" aria-checked="${v.enabled !== false}"
         aria-label="Send ${esc(name)} over the network" title="Network: ${esc(v.to)}">${icon("network")}<span aria-hidden="true">${v.enabled !== false ? "On" : "Off"}</span></button>`).join("")}
@@ -183,7 +189,7 @@ function openMenu(btn) {
   const item = (act, ic, text, cls = "") => `<button role="menuitem" tabindex="-1" class="${cls}" data-act="${act}">${icon(ic)}<span>${text}</span></button>`;
   menu.innerHTML = item("tone", "sliders", "Tone…") + (kind === "strip" ? item("plays", "speaker", "Plays on…") : "") +
     item("send", "network", "Send over network…") + item("copy", "copy", "Copy settings…") +
-    (canMove(kind, i, -1, true) ? item("moveup", "up", "Move up") : "") + (canMove(kind, i, 1, true) ? item("movedown", "down", "Move down") : "") + item("rename", "edit", "Name and colour…") + (isSystem(kind, i) ? "" : `<hr>` + item("remove", "trash", "Remove", "danger"));
+    item("rename", "edit", "Name and colour…") + (isSystem(kind, i) ? "" : `<hr>` + item("remove", "trash", "Remove", "danger"));
   menu.setAttribute("aria-label", btn.getAttribute("aria-label"));
   menu.showPopover();
   btn.setAttribute("aria-expanded", "true");
@@ -209,7 +215,7 @@ menu.addEventListener("click", (e) => {
   const { kind, i, btn } = menuFor;
   menu.hidePopover();
   btn.focus(); // dialogs return focus here
-  ({ tone: toneDlg, plays: playsDlg, send: sendDlg, copy: copyDlg, moveup: (k, n) => moveBy(k, n, -1, true), movedown: (k, n) => moveBy(k, n, 1, true), rename: renameDlg, remove: removeCard })[t.dataset.act](kind, i);
+  ({ tone: toneDlg, plays: playsDlg, send: sendDlg, copy: copyDlg, rename: renameDlg, remove: removeCard })[t.dataset.act](kind, i);
 });
 
 // ---------- Easy dialog (add, tone, plays on, send, rename) ----------
@@ -355,12 +361,37 @@ async function releaseStrip(i) {
   if (i === undefined || !stripUsed(i)) return;
   const m = sMeta(i), k = stripKind(i);
   if (k === "app") {
-    if (m.cable_instance) await invoke("remove_cable", { instance: m.cable_instance });
-    opCables = opCables.filter((c) => c.instance !== m.cable_instance);
+    // The app goes back to Windows' default output first, then the running engine lets go of the cable:
+    // Windows will not remove a cable device that is still open, which is why deleting failed while audio ran.
     for (const a of apps) if (sameExe(a.exe, m.app_exe)) await invoke("set_app_device", { pid: a.pid, device: null }).catch(() => {});
+    if (m.cable_instance && running) {
+      preset.vban_in = preset.vban_in.filter((v) => v.strip !== i);
+      putStrip(i, null, {});
+      await pushGraph();
+      await start();
+    }
+    if (m.cable_instance) {
+      try { await removeCableRetry(m.cable_instance); }
+      catch (e) {
+        // Never block the removal: the input is gone; say plainly what Windows refused.
+        console.warn("remove_cable failed", m.cable_instance, String(e));
+        toast(`Removed ${m.name || "the input"}, but Windows would not remove its virtual cable (${String(e).replace(/^Error: /, "")}). Close the app that was using it, then restart OpenPotato to clear it.`, { kind: "err", ms: 12000 });
+      }
+      opCables = opCables.filter((c) => c.instance !== m.cable_instance);
+    }
   }
   preset.vban_in = preset.vban_in.filter((v) => v.strip !== i);
   putStrip(i, null, {});
+}
+
+// A cable can stay busy for a moment after the engine let go of it: try again a few times.
+async function removeCableRetry(instance) {
+  let err;
+  for (const wait of [0, 700, 1800]) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    try { return await invoke("remove_cable", { instance }); } catch (e) { err = e; }
+  }
+  throw err;
 }
 
 async function addApp(a) {
@@ -434,6 +465,8 @@ async function addNetListener(fields, label) {
 
 async function addNetIn(fields, name) {
   if (!fields.name) return addNetListener(fields, name);
+  const have = netInFor(preset.vban_in, { port: 6980, name: "", from: "", ...fields });
+  if (have && have.strip !== target()) return done(`${stripName(have.strip)} already listens for that stream.`);
   const at = target(), i = slotFor(at);
   if (i === undefined) return full("inputs");
   const v = { strip: i, port: 6980, name: "", from: "", jitter_ms: 60, enabled: true, auto: false, ...fields };
@@ -798,6 +831,7 @@ async function fixDefault(flow) {
 
 async function initEasy() {
   syncModeButton();
+  applyMinWidth(); // also when the app starts straight in Advanced
   try { opCables = await invoke("list_op_cables"); } catch { /* no driver: app and desktop inputs explain when used */ }
   if (ensureSystem(true)) await change(() => ensureSystem());
   renderEasy();
@@ -819,6 +853,7 @@ function persistClaims(claims) {
     if (preset.inputs[c.strip] || preset.vban_in.some((v) => !v.auto && v.strip === c.strip)) continue; // taken meanwhile
     preset.vban_in.push({ strip: c.strip, port: c.port, name: c.name, from: c.from, jitter_ms: c.jitter_ms, enabled: true, auto: false });
     putStrip(c.strip, null, { kind: "network", name: uniqueInputName(c.name || "Unnamed stream", c.from) });
+    moveToEnd("strip", c.strip);
     if (mode === "easy") for (const b of usedBuses()) if (!isEcho(c.strip, b)) preset.graph.strips[c.strip].routes[b] = true;
     changed = true;
   }
@@ -836,8 +871,9 @@ function drawListeners(st) {
     const lost = st.heard.filter((h) => h.port === v.port && (!v.from || h.from === v.from)
       && !preset.vban_in.some((o) => !o.auto && o.port === h.port && o.name === h.name && (!o.from || o.from === h.from)));
     const warn = st.running && lost.length && !st.claims.some((c) => lost.some((h) => h.name === c.name && h.from === c.from)) ? lost : [];
-    return `<div class="listen${warn.length ? " warn" : ""}"><span>${icon("network")} Listening for streams from ${esc(v.from || "any PC")} (port ${v.port}); each appears here as its own input.${
-      warn.length ? ` <strong>No free input for ${esc(warn.map((h) => h.name || "(unnamed)").join(", "))}.</strong> Remove an input to make room.` : ""}</span>
+    // The listener itself is silent. Only the "no free input" warning is shown (with the way to stop it).
+    if (!warn.length) return "";
+    return `<div class="listen warn"><span>${icon("network")} <strong>No free input for ${esc(warn.map((h) => h.name || "(unnamed)").join(", "))}.</strong> Remove an input to make room.</span>
       <button class="btn sm" data-act="listen-del" data-v="${k}" aria-label="Stop listening for streams from ${esc(v.from || "any PC")}">Stop</button></div>`;
   });
   const html = rows.join("");
@@ -930,34 +966,4 @@ async function addAllHeard() {
     if (slotFor(target()) === undefined && h.name) { toast("No free input for the rest. Remove one first.", { kind: "err" }); return; }
     await addNetIn({ port: h.port, name: h.name, from: h.from }, h.name);
   }
-}
-
-
-// ---------- Drag a card by its icon to reorder (the menu's Move up / Move down does the same by keyboard) ----------
-{
-  let from = null;
-  const target = (e) => e.target.closest?.("[data-ch]");
-  document.addEventListener("dragstart", (e) => {
-    const h = e.target.closest?.("[data-drag]");
-    if (!h) return;
-    from = h.dataset.drag;
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", from);
-    h.closest("[data-ch]").classList.add("dragging");
-  });
-  document.addEventListener("dragover", (e) => {
-    const c = target(e);
-    if (!from || !c || c.dataset.ch.split("-")[0] !== from.split("-")[0]) return;
-    e.preventDefault();
-    for (const o of $$(".ec.over")) if (o !== c) o.classList.remove("over");
-    c.classList.toggle("over", c.dataset.ch !== from);
-  });
-  document.addEventListener("drop", (e) => {
-    const c = target(e);
-    if (!from || !c) return;
-    e.preventDefault();
-    const [kind, i] = from.split("-"), j = +c.dataset.ch.split("-")[1];
-    if (c.dataset.ch.split("-")[0] === kind && moveSlot(kind, +i, j, true)) { morph(renderAll); save(); }
-  });
-  document.addEventListener("dragend", () => { from = null; for (const o of $$(".ec.dragging, .ec.over")) o.classList.remove("dragging", "over"); });
 }

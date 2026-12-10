@@ -442,10 +442,21 @@ pub(crate) fn receive(
         let Ok((n, from)) = got else { continue }; // read timeout
         let Ok(p) = decode(&buf[..n]) else { continue };
         note_heard(heard, &p, from, port);
-        let mut taken = false;
-        for s in streams.iter_mut().filter(|s| !s.auto && s.accepts(&p, from)) {
-            s.take(&p, from, n, rate);
-            taken = true;
+        // A packet goes to ONE input: the most specific named entry that accepts it (a stream
+        // name beats "every stream", a sender beats "any sender", the first of equals wins), so a
+        // stream is never heard twice because two entries overlap.
+        let named = streams
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.auto && s.accepts(&p, from))
+            .map(|(i, s)| (i, (!s.name.is_empty()) as u8 * 2 + s.from.is_some() as u8))
+            .fold(None, |best: Option<(usize, u8)>, c| match best {
+                Some(b) if b.1 >= c.1 => Some(b),
+                _ => Some(c),
+            });
+        let taken = named.is_some();
+        if let Some((i, _)) = named {
+            streams[i].take(&p, from, n, rate);
         }
         if !taken {
             let i = streams

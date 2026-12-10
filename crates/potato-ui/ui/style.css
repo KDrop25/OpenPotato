@@ -709,9 +709,14 @@ input[type="range"], .meter, .hmeter, .ec-ico, output { transition: filter var(-
 .ec:has(.tog.mute[aria-pressed="true"]) .ec-t::after { content: "Muted"; color: var(--mute); background: color-mix(in srgb, var(--mute) 14%, transparent); }
 
 /* Listening for streams (Easy inputs list). */
-.ec-ico[draggable] { cursor: grab; }
-.ec.dragging { opacity: .5; }
-.ec.over { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.grip { cursor: grab; touch-action: none; color: var(--text-3); flex: none; }
+.grip:hover, .grip[aria-pressed="true"] { color: var(--accent); }
+.grip[aria-pressed="true"] { background: var(--accent-soft); }
+.reordering, .reordering * { cursor: grabbing !important; user-select: none; }
+.dragging { opacity: .55; }
+.drop-before, .drop-after { position: relative; }
+.drop-before::before, .drop-after::after { content: ""; position: absolute; inset: -4px; border-radius: inherit; border: 2px dashed var(--accent); background: var(--accent-soft); pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .dragging { transition: none; } }
 .heard-item.idle { opacity: .55; }
 .heard-item .hmeter { margin-top: 4px; }
 .e-listen:empty { display: none; }
@@ -794,3 +799,11 @@ dialog[open]::backdrop { background: var(--backdrop); }
 .grp-grid { border-collapse: collapse; margin: 8px 0; }
 .grp-grid th, .grp-grid td { padding: 4px 8px; text-align: center; font-weight: 500; }
 .grp-grid th:first-child { text-align: left; }
+
+/* Easy mode has a labelled Phone remote button on its home screen; the header icon is for Advanced only. */
+body[data-mode="easy"] #hdr-remote { display: none; }
+
+/* Advanced cards are narrow: the title gets its own row, the three tool buttons sit on the next. */
+.ch-head { flex-wrap: wrap; row-gap: 4px; }
+.ch-tools { display: flex; gap: 2px; margin-left: auto; flex: none; }
+.ch-head h3 { flex: 1 1 60%; min-width: 0; }

@@ -178,10 +178,9 @@ const miniToneHTML = (kind, i) => `<div class="tone" role="group" aria-label="${
 function fxButton(kind, i, active) {
   const name = label(kind, i);
   const what = kind === "strip" ? "tone, sound shaping, gate and compressor" : "tone, EQ, limiter, noise gate and hiss filter";
-  return `<button class="icon-btn sm${active ? " active" : ""}" id="fxb-${kind}-${i}" data-fx="${kind}-${i}" aria-label="${name} details: ${what}" title="Details: ${what} (E)">${icon("sliders")}</button>` +
-    `<button class="icon-btn sm" data-move="${kind}-${i}:-1" aria-label="Move ${name} earlier" title="Move earlier"${canMove(kind, i, -1, false) ? "" : " disabled"}>${icon("prev")}</button>` +
-    `<button class="icon-btn sm" data-move="${kind}-${i}:1" aria-label="Move ${name} later" title="Move later"${canMove(kind, i, 1, false) ? "" : " disabled"}>${icon("next")}</button>` +
-    `<button class="icon-btn sm" data-copyset="${kind}-${i}" aria-label="Copy settings from ${name}" title="Copy these settings to other inputs or outputs">${icon("copy")}</button>`;
+  return `<span class="ch-tools"><button class="icon-btn sm${active ? " active" : ""}" id="fxb-${kind}-${i}" data-fx="${kind}-${i}" aria-label="${name} details: ${what}" title="Details: ${what} (E)">${icon("sliders")}</button>` +
+    gripButton(kind, i, name) +
+    `<button class="icon-btn sm" data-copyset="${kind}-${i}" aria-label="Copy settings from ${name}" title="Copy these settings to other inputs or outputs">${icon("copy")}</button></span>`;
 }
 
 function stripHTML(s, i) {
@@ -237,34 +236,24 @@ function busHTML(b, i) {
   </article>`;
 }
 
-// ---------- Display order (inputs and outputs; slots, routing and the engine ignore it) ----------
-const orderKey = (kind) => (kind === "strip" ? "strips" : "buses");
-function slotOrder(kind) {
-  const o = (preset.order?.[orderKey(kind)] ?? []).filter((n, k, a) => Number.isInteger(n) && n >= 0 && n < 8 && a.indexOf(n) === k);
-  for (let n = 0; n < 8; n++) if (!o.includes(n)) o.push(n);
-  return o;
-}
-const customOrder = (kind) => slotOrder(kind).some((n, k) => n !== k);
+// ---------- Display order (inputs and outputs; slots, routing and the engine ignore it; math in order.js) ----------
+const slotOrder = (kind) => orderList(preset.order, kind);
+const customOrder = (kind) => orderIsCustom(preset.order, kind);
+const usedOf = (kind) => (kind === "strip" ? stripUsed : busUsed);
 // Slots shown (all, or only those in use) in display order.
-const shownSlots = (kind, usedOnly) => slotOrder(kind).filter((n) => !usedOnly || (kind === "strip" ? stripUsed(n) : busUsed(n)));
+const shownSlots = (kind, usedOnly) => orderShown(preset.order, kind, usedOnly ? usedOf(kind) : null);
 function canMove(kind, i, dir, usedOnly) {
   const l = shownSlots(kind, usedOnly), k = l.indexOf(i);
   return k >= 0 && k + dir >= 0 && k + dir < l.length;
 }
-// Put slot i where slot j is (the others shift): the move for both the arrow buttons and dragging.
-function moveSlot(kind, i, j, usedOnly) {
-  if (i === j) return false;
-  const o = slotOrder(kind), from = o.indexOf(i);
-  o.splice(from, 1);
-  o.splice(o.indexOf(j) + (from < o.indexOf(j) + 1 ? 1 : 0), 0, i);
-  preset.order = { ...(preset.order ?? { strips: [], buses: [] }), [orderKey(kind)]: o };
+// Put slot i where slot j is (the others shift): the one move behind dragging and the keyboard.
+function moveSlot(kind, i, j) {
+  const next = orderMove(preset.order, kind, i, j);
+  if (next === preset.order) return false;
+  preset.order = next;
   return true;
 }
-function moveBy(kind, i, dir, usedOnly) {
-  const l = shownSlots(kind, usedOnly), j = l[l.indexOf(i) + dir];
-  if (j === undefined || !moveSlot(kind, i, j, usedOnly)) return;
-  morph(renderAll); save();
-}
+const moveToEnd = (kind, i) => { preset.order = orderToEnd(preset.order, kind, i); };
 
 const groupHTML = (title, sub, cards) => `<section class="group" style="--n:${cards.length}">
   <h3 class="group-title">${title} <small>${sub}</small></h3><div class="cols">${cards.join("")}</div></section>`;
@@ -273,7 +262,7 @@ function renderMixer() {
   const S = preset.graph.strips.map(stripHTML), B = preset.graph.buses.map(busHTML);
   // In the usual order, hardware and virtual slots get their own headings. Once rearranged they share one row.
   const lay = (kind, all, hw, virt) => customOrder(kind)
-    ? groupHTML("Your order", "Use the arrows on each card to move it", slotOrder(kind).map((n) => all[n]))
+    ? groupHTML("Your order", "Drag a card by its handle ⠿, or focus it and press Alt+arrow", slotOrder(kind).map((n) => all[n]))
     : groupHTML("Hardware", hw, all.slice(0, HW)) + groupHTML("Virtual", virt, all.slice(HW));
   $("#strips").innerHTML = lay("strip", S, "In 1–5 · microphones and line-ins", "In 6–8 · apps through virtual cables");
   $("#buses").innerHTML = lay("bus", B, "A1–A5 · speakers and headphones", "B1–B3 · for calls and recording apps");
@@ -673,6 +662,12 @@ function withDefaults(p) {
   p.bus_meta = Array.from({ length: 8 }, (_, i) => meta(p.bus_meta?.[i], { kind: "", name: "", color: "" }));
   // 20 ms (the old default) crackles on a busy network; 60 ms is the new default.
   for (const v of p.vban_in) { v.enabled ??= true; v.auto ??= false; if (v.jitter_ms === 20) v.jitter_ms = 60; }
+  // Two entries for one stream played it twice ("added 1 stream, got 2"): keep the first, free the other's strip.
+  for (const i of dedupeNetIn(p)) {
+    p.inputs[i] = null;
+    p.strip_meta[i] = { kind: "", name: "", app_exe: "", cable_instance: "", color: "" };
+    p.graph.strips[i].routes = p.graph.strips[i].routes.map(() => false);
+  }
   const taken = new Set();
   for (const v of p.vban_out) {
     v.enabled ??= true; v.strip ??= null;
@@ -903,10 +898,6 @@ document.addEventListener("click", async (e) => {
     toggleMute(kind, +i);
   } else if (d.solo) {
     toggleSolo(+d.solo);
-  } else if (d.move) {
-    const [ch, dir] = d.move.split(":"), [kind, i] = ch.split("-");
-    moveBy(kind, +i, +dir, false);
-    $(`[data-move="${ch}:${dir}"]:not([disabled])`)?.focus();
   } else if (d.copyset) {
     const [kind, i] = d.copyset.split("-");
     copyDlg(kind, +i);
@@ -1243,6 +1234,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   initEasy();
   initSettings();
   if (!store.get("op.welcomed", false)) openSetup();
+  // Audio on at launch (Settings > General), once something is set up to play.
+  else if (store.get("op.autoAudio", true) && (usedStrips().length || usedBuses().length)) start();
 });
 
 // Route buttons (A1…B3, matrix cells, Plays on chips): hold, right-click or Shift+Enter opens the route's volume.

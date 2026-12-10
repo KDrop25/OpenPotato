@@ -58,15 +58,15 @@
 
 <section class="hero wrap" id="top" aria-labelledby="hero-title">
   <div class="hero-copy">
-    <p class="version" data-intro>Version 0.1.0, an early release</p>
+    <p class="version" data-intro>Version {{VERSION}}, an early release</p>
     <h1 id="hero-title"><span class="line"><span>Mix every</span></span> <span class="line"><span>sound on</span></span> <span class="line"><span>your PC.</span></span></h1>
     <p class="pitch" data-intro>OpenPotato is a free, open-source audio mixer for Windows. Bring in your mic, your apps and your music, then send each one where it should play: speakers, headphones, a call, a stream, or another PC.</p>
     <div class="cta" data-intro>
-      <a class="btn btn-primary" href="download/OpenPotato-setup.exe">
+      <a class="btn btn-primary" href="download/OpenPotato-Setup-{{VERSION}}.exe">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         Download for Windows
       </a>
-      <a class="btn btn-quiet" href="download/OpenPotato-Remote.apk">
+      <a class="btn btn-quiet" href="download/OpenPotato-Remote-{{VERSION}}.apk">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><rect x="6" y="2.5" width="12" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         Android app
       </a>
@@ -202,7 +202,7 @@
     </details>
     <details>
       <summary>Is it finished?</summary>
-      <p>It's an early release, version 0.1.0. If something doesn't work, please <a href="https://github.com/KDrop25/OpenPotato/issues">open an issue on GitHub</a>.</p>
+      <p>It's an early release, version {{VERSION}}. If something doesn't work, please <a href="https://github.com/KDrop25/OpenPotato/issues">open an issue on GitHub</a>.</p>
     </details>
     <details>
       <summary>Can I use my VoiceMeeter setup?</summary>
@@ -210,11 +210,11 @@
     </details>
   </div>
   <div class="cta cta-end">
-    <a class="btn btn-primary" href="download/OpenPotato-setup.exe">
+    <a class="btn btn-primary" href="download/OpenPotato-Setup-{{VERSION}}.exe">
       <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       Download for Windows
     </a>
-    <a class="btn btn-quiet" href="download/OpenPotato-Remote.apk">Android app (phone remote)</a>
+    <a class="btn btn-quiet" href="download/OpenPotato-Remote-{{VERSION}}.apk">Android app (phone remote)</a>
     <p class="fine">Free · 64-bit · Windows 10/11 · Android 8+ app: control the mixer from your phone</p>
   </div>
 </section>
@@ -225,7 +225,7 @@
   <div class="wrap foot-in">
     <div class="foot-brand">
       <img src="assets/favicon.svg" alt="" width="24" height="24">
-      <span>OpenPotato 0.1.0</span>
+      <span>OpenPotato {{VERSION}}</span>
     </div>
     <ul class="foot-links">
       <li><a href="https://github.com/KDrop25/OpenPotato">Source on GitHub</a></li>

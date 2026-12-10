@@ -7,7 +7,7 @@ See `docs/DESIGN.md` for the architecture and its known limits.
 
 ## Download
 
-- **Windows 10/11 (64-bit):** [OpenPotato-setup.exe](https://github.com/KDrop25/OpenPotato/releases/latest/download/OpenPotato-setup.exe)
+- **Windows 10/11 (64-bit):** `OpenPotato-Setup-<version>.exe` on the [releases page](https://github.com/KDrop25/OpenPotato/releases/latest)
   (per-user install, no admin rights). The app updates itself: it tells you when a new release
   is out and installs it in one click.
 - **Phone remote for Android:** `OpenPotato-Remote-*.apk` on the [releases page](https://github.com/KDrop25/OpenPotato/releases/latest).

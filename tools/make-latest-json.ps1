@@ -1,5 +1,6 @@
 # Writes latest.json (Tauri v2 updater static format) for a signed build and copies the setup exe
-# to OpenPotato-setup.exe (stable name for the website). See tools/release.md.
+# to OpenPotato-Setup-<version>.exe (the name people download, with the version in it) and writes
+# SHA256SUMS.txt for it. See tools/release.md.
 #   .\tools\make-latest-json.ps1 -Version 0.2.0 -Notes "What changed"
 param(
     [Parameter(Mandatory)][string]$Version,
@@ -26,5 +27,8 @@ $json = [ordered]@{
     }
 } | ConvertTo-Json -Depth 4
 [IO.File]::WriteAllText("$BundleDir\latest.json", $json) # UTF-8 without BOM
-Copy-Item $setup.FullName "$BundleDir\OpenPotato-setup.exe" -Force
-Write-Host "Wrote $BundleDir\latest.json and OpenPotato-setup.exe"
+$named = "OpenPotato-Setup-$Version.exe"
+Copy-Item $setup.FullName "$BundleDir\$named" -Force
+$hash = (Get-FileHash "$BundleDir\$named" -Algorithm SHA256).Hash.ToLower()
+[IO.File]::WriteAllText("$BundleDir\SHA256SUMS.txt", "$hash  $named`n")
+Write-Host "Wrote $BundleDir\latest.json, $named and SHA256SUMS.txt"

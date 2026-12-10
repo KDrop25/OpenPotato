@@ -17,15 +17,15 @@ The key and its password are outside the repo, in `D:\04 Coding\Repos\OpenPotato
    ```
    `target\release\bundle\nsis\` then holds `OpenPotato_X.Y.Z_x64-setup.exe` and its `.sig`.
 3. `.\tools\make-latest-json.ps1 -Version X.Y.Z -Notes "What changed"` writes `latest.json` and
-   `OpenPotato-setup.exe` (a stable-name copy for the website) next to the setup exe.
+   `OpenPotato-Setup-X.Y.Z.exe` (the versioned name people download) and `SHA256SUMS.txt` next to the setup exe.
 4. Publish (the tag must be `vX.Y.Z`; latest.json points at that tag's setup exe):
    ```powershell
    cd target\release\bundle\nsis
-   gh release create vX.Y.Z OpenPotato_X.Y.Z_x64-setup.exe OpenPotato-setup.exe latest.json --title "OpenPotato X.Y.Z" --notes "What changed"
+   gh release create vX.Y.Z OpenPotato_X.Y.Z_x64-setup.exe OpenPotato-Setup-X.Y.Z.exe SHA256SUMS.txt latest.json --title "OpenPotato X.Y.Z" --notes "What changed"
    ```
    Don't mark it as a pre-release or draft: `releases/latest` skips those, so nobody would be told.
 
 5. Publishing starts "Refresh website downloads", which runs the Website workflow on main (Pages
    only deploys from main; run `gh workflow run pages.yml` by hand if needed). It copies the new setup exe, APK and
-   driver zip to openpotato.vyskatech.com/download/ (the site's buttons link there). Include the
+   driver zip to openpotato.vyskatech.com/download/ under their versioned names and fills the version into the page (the site's buttons link there). Include the
    APK (`OpenPotato-Remote-X.Y.Z.apk`) and driver zip (`OpenPotato-driver-X.Y.Z.zip`) in the release.

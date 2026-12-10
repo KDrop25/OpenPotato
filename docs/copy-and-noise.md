@@ -26,8 +26,27 @@ analog, so the gate helps only when the speaker goes quiet on digital silence (m
 noise comes from something routed to the output. If it does not, use the hiss filter.
 
 ## Rearranging inputs and outputs
-- Easy mode: drag a card by its icon, or use **Move up / Move down** in its menu (keyboard friendly).
-- Advanced mode: the arrow buttons on each strip and bus. Once rearranged, the Hardware/Virtual headings
-  give way to one row in your order.
-- The order is for display only. Input and output numbers (In 1, A2, B1), routing, shortcuts and the engine
-  do not change, and the routing view stays in number order. It is saved with the preset.
+Every input and output has a grab handle (six dots), in Easy and in Advanced mode.
+
+- Drag it with the mouse, a finger or a pen. A dashed marker shows where the card will land, and the
+  window scrolls when you drag near its edge.
+- Keyboard: focus the handle, then Alt+Up/Down (Alt+Left/Right in Advanced) moves the card at once. Or press
+  Space to pick it up, move it with the arrows, press Space to drop it, or Esc to put it back. A screen
+  reader announces the new position.
+- One order is shared by Easy and Advanced mode and saved with the preset. It is display only: input and
+  output numbers (In 1, A2, B1), routing, shortcuts and the engine do not change, and the routing view stays
+  in number order. The phone remote lists them in the same order. New inputs and outputs (including streams
+  the network listener adds) go at the end.
+
+## Other behaviour worth knowing
+- **Audio on at launch.** Settings > General > "Turn audio on when OpenPotato opens" (on by default).
+- **Advanced mode width.** The window is at least 1100 px wide in Advanced mode (640 px in Easy).
+- **One stream, one input.** A network stream plays on exactly one input: the most specific entry wins (a
+  stream name beats "every stream", a sender beats "any sender"). Adding a stream that is already taken reuses
+  the existing input, and duplicate entries in older presets are merged when they load.
+- **Removing an app input while audio plays** now stops the engine holding its virtual cable first and retries
+  the removal; if Windows still refuses, the reason is shown and the input is removed anyway.
+- **Installing or updating** while OpenPotato is open: the installer asks it to quit, then ends what is left.
+  If something it cannot end is still running (usually an app started as administrator), it names it and offers
+  to close it as administrator.
+- Downloads carry the version: `OpenPotato-Setup-<version>.exe`, with `SHA256SUMS.txt` in the release.

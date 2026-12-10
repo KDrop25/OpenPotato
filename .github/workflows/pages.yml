@@ -30,11 +30,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p site/download
-          gh release download --repo "$GITHUB_REPOSITORY" --dir site/download             --pattern 'OpenPotato-setup.exe' --pattern 'OpenPotato-Remote-*.apk' --pattern 'OpenPotato-driver-*.zip'
-          cd site/download
-          for f in OpenPotato-Remote-*.apk; do mv "$f" OpenPotato-Remote.apk; done
-          for f in OpenPotato-driver-*.zip; do mv "$f" OpenPotato-driver.zip; done
-          ls -la
+          gh release download --repo "$GITHUB_REPOSITORY" --dir site/download --pattern 'OpenPotato-Setup-*.exe' --pattern 'OpenPotato-Remote-*.apk' --pattern 'OpenPotato-driver-*.zip' --pattern 'SHA256SUMS.txt'
+          # Files keep the version in their names, so what people save says which version it is.
+          V=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName | sed 's/^v//')
+          sed -i "s/{{VERSION}}/$V/g" site/index.html
+          grep -q "OpenPotato-Setup-$V.exe" site/index.html
+          ls -la site/download
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

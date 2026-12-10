@@ -14,6 +14,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 #[cfg(windows)]
 mod cables;
 #[cfg(windows)]
+mod quit;
+#[cfg(windows)]
 #[allow(non_snake_case)] // COM method names
 mod defaults;
 mod discover;
@@ -51,6 +53,22 @@ struct App {
 fn set_close_to_tray(app: State<App>, on: bool) {
     app.close_to_tray
         .store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The window's minimum width: Easy mode fits a narrow window, the Advanced mixer needs more. A
+/// window already narrower than that grows to fit.
+#[tauri::command]
+fn set_min_width(app: tauri::AppHandle, width: f64) {
+    use tauri::{LogicalSize, Manager};
+    let Some(w) = app.get_webview_window("main") else { return };
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let _ = w.set_min_size(Some(LogicalSize::new(width, 520.0)));
+    if let Ok(size) = w.inner_size() {
+        let (cur_w, cur_h) = (size.width as f64 / scale, size.height as f64 / scale);
+        if cur_w < width && !w.is_maximized().unwrap_or(false) {
+            let _ = w.set_size(LogicalSize::new(width, cur_h));
+        }
+    }
 }
 
 fn show_main(app: &tauri::AppHandle) {
@@ -669,6 +687,7 @@ fn main() {
                 }
                 std::process::exit(0)
             }
+            Some("--quit") => std::process::exit(quit::cli(&args[1..])),
             Some("--install-system") => std::process::exit(cables::install_system()),
             Some("--uninstall-system") => std::process::exit(cables::uninstall_system()),
             _ => {}
@@ -703,6 +722,8 @@ fn main() {
         }))
         .plugin(shortcut_plugin)
         .setup(move |app| {
+            #[cfg(windows)]
+            quit::watch(app.handle().clone());
             let has_tray = tray(app, tray_events)
                 .inspect_err(|e| eprintln!("no tray icon: {e}"))
                 .is_ok();
@@ -763,6 +784,7 @@ fn main() {
             peers,
             set_discoverable,
             set_close_to_tray,
+            set_min_width,
             update::app_version,
             update::check_update,
             update::install_update,

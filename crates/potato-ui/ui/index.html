@@ -26,6 +26,7 @@
     <symbol id="i-restart" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.8"/><path d="M15.8 8.2a5.5 5.5 0 0 1 0 7.6M8.2 15.8a5.5 5.5 0 0 1 0-7.6M18.7 5.3a9.5 9.5 0 0 1 0 13.4M5.3 18.7a9.5 9.5 0 0 1 0-13.4"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></g></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V9M7 13.5l5-5 5 5M5 4h14"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></symbol>
@@ -76,7 +77,7 @@
     <button class="icon-btn" id="theme" aria-label="Switch theme" title="Switch theme (T)"><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg></button>
     <button class="icon-btn" id="help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg class="i" aria-hidden="true"><use href="#i-keys"/></svg></button>
     <button class="icon-btn" data-open="hotkeys" aria-label="Settings" title="Settings: keyboard shortcuts and setup"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg></button>
-    <button class="icon-btn" data-open="remote" aria-label="Phone remote" title="Phone remote"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></button>
+    <button class="icon-btn" id="hdr-remote" data-open="remote" aria-label="Phone remote" title="Phone remote"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></button>
   </div>
 </header>
 
@@ -300,12 +301,15 @@
 
 <div class="toasts" id="toasts" aria-live="polite" popover="manual"></div>
 <script src="groups.js"></script>
+<script src="order.js"></script>
 <script src="copy.js"></script>
+<script src="netdedupe.js"></script>
 <script src="app.js"></script>
 <script src="motion.js"></script>
 <script src="knob.js"></script>
 <script src="driver.js"></script>
 <script src="easy.js"></script>
+<script src="reorder.js"></script>
 <script src="settings.js"></script>
 <script src="update.js"></script>
 <script src="pcs.js"></script>

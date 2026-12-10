@@ -155,6 +155,16 @@ pub struct Preset {
     pub bus_meta: [Meta; BUSES],
     /// Groups one shortcut or slider moves together (see `Graph::nudge`).
     pub groups: Vec<Group>,
+    /// The order inputs and outputs are shown in (slot numbers, first to last). Display only:
+    /// slots, routing and the engine ignore it. Empty = by slot number.
+    pub order: Order,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Order {
+    pub strips: Vec<usize>,
+    pub buses: Vec<usize>,
 }
 
 /// Something a group moves: one input's volume on one output, or a whole input or output fader.

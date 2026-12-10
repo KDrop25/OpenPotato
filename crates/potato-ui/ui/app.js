@@ -179,6 +179,8 @@ function fxButton(kind, i, active) {
   const name = label(kind, i);
   const what = kind === "strip" ? "tone, sound shaping, gate and compressor" : "tone, EQ, limiter, noise gate and hiss filter";
   return `<button class="icon-btn sm${active ? " active" : ""}" id="fxb-${kind}-${i}" data-fx="${kind}-${i}" aria-label="${name} details: ${what}" title="Details: ${what} (E)">${icon("sliders")}</button>` +
+    `<button class="icon-btn sm" data-move="${kind}-${i}:-1" aria-label="Move ${name} earlier" title="Move earlier"${canMove(kind, i, -1, false) ? "" : " disabled"}>${icon("prev")}</button>` +
+    `<button class="icon-btn sm" data-move="${kind}-${i}:1" aria-label="Move ${name} later" title="Move later"${canMove(kind, i, 1, false) ? "" : " disabled"}>${icon("next")}</button>` +
     `<button class="icon-btn sm" data-copyset="${kind}-${i}" aria-label="Copy settings from ${name}" title="Copy these settings to other inputs or outputs">${icon("copy")}</button>`;
 }
 
@@ -235,15 +237,46 @@ function busHTML(b, i) {
   </article>`;
 }
 
+// ---------- Display order (inputs and outputs; slots, routing and the engine ignore it) ----------
+const orderKey = (kind) => (kind === "strip" ? "strips" : "buses");
+function slotOrder(kind) {
+  const o = (preset.order?.[orderKey(kind)] ?? []).filter((n, k, a) => Number.isInteger(n) && n >= 0 && n < 8 && a.indexOf(n) === k);
+  for (let n = 0; n < 8; n++) if (!o.includes(n)) o.push(n);
+  return o;
+}
+const customOrder = (kind) => slotOrder(kind).some((n, k) => n !== k);
+// Slots shown (all, or only those in use) in display order.
+const shownSlots = (kind, usedOnly) => slotOrder(kind).filter((n) => !usedOnly || (kind === "strip" ? stripUsed(n) : busUsed(n)));
+function canMove(kind, i, dir, usedOnly) {
+  const l = shownSlots(kind, usedOnly), k = l.indexOf(i);
+  return k >= 0 && k + dir >= 0 && k + dir < l.length;
+}
+// Put slot i where slot j is (the others shift): the move for both the arrow buttons and dragging.
+function moveSlot(kind, i, j, usedOnly) {
+  if (i === j) return false;
+  const o = slotOrder(kind), from = o.indexOf(i);
+  o.splice(from, 1);
+  o.splice(o.indexOf(j) + (from < o.indexOf(j) + 1 ? 1 : 0), 0, i);
+  preset.order = { ...(preset.order ?? { strips: [], buses: [] }), [orderKey(kind)]: o };
+  return true;
+}
+function moveBy(kind, i, dir, usedOnly) {
+  const l = shownSlots(kind, usedOnly), j = l[l.indexOf(i) + dir];
+  if (j === undefined || !moveSlot(kind, i, j, usedOnly)) return;
+  morph(renderAll); save();
+}
+
 const groupHTML = (title, sub, cards) => `<section class="group" style="--n:${cards.length}">
   <h3 class="group-title">${title} <small>${sub}</small></h3><div class="cols">${cards.join("")}</div></section>`;
 
 function renderMixer() {
   const S = preset.graph.strips.map(stripHTML), B = preset.graph.buses.map(busHTML);
-  $("#strips").innerHTML = groupHTML("Hardware", "In 1–5 · microphones and line-ins", S.slice(0, HW)) +
-    groupHTML("Virtual", "In 6–8 · apps through virtual cables", S.slice(HW));
-  $("#buses").innerHTML = groupHTML("Hardware", "A1–A5 · speakers and headphones", B.slice(0, HW)) +
-    groupHTML("Virtual", "B1–B3 · for calls and recording apps", B.slice(HW));
+  // In the usual order, hardware and virtual slots get their own headings. Once rearranged they share one row.
+  const lay = (kind, all, hw, virt) => customOrder(kind)
+    ? groupHTML("Your order", "Use the arrows on each card to move it", slotOrder(kind).map((n) => all[n]))
+    : groupHTML("Hardware", hw, all.slice(0, HW)) + groupHTML("Virtual", virt, all.slice(HW));
+  $("#strips").innerHTML = lay("strip", S, "In 1–5 · microphones and line-ins", "In 6–8 · apps through virtual cables");
+  $("#buses").innerHTML = lay("bus", B, "A1–A5 · speakers and headphones", "B1–B3 · for calls and recording apps");
   markSel();
 }
 
@@ -633,6 +666,7 @@ function withDefaults(p) {
   for (const c of [...p.graph.strips, ...p.graph.buses]) c.tone ??= { bass: 0, mid: 0, treble: 0 };
   for (const s of p.graph.strips) for (const k in PADS) s[k] ??= { ...PADS[k].def };
   p.bind_ip ??= "";
+  p.order ??= { strips: [], buses: [] };
   p.sample_rate ??= 0;
   const meta = (m, d) => ({ ...d, ...m });
   p.strip_meta = Array.from({ length: 8 }, (_, i) => meta(p.strip_meta?.[i], { kind: "", name: "", app_exe: "", cable_instance: "", color: "" }));
@@ -869,6 +903,10 @@ document.addEventListener("click", async (e) => {
     toggleMute(kind, +i);
   } else if (d.solo) {
     toggleSolo(+d.solo);
+  } else if (d.move) {
+    const [ch, dir] = d.move.split(":"), [kind, i] = ch.split("-");
+    moveBy(kind, +i, +dir, false);
+    $(`[data-move="${ch}:${dir}"]:not([disabled])`)?.focus();
   } else if (d.copyset) {
     const [kind, i] = d.copyset.split("-");
     copyDlg(kind, +i);

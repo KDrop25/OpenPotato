@@ -33,7 +33,7 @@ const sMeta = (i) => preset.strip_meta[i], bMeta = (b) => preset.bus_meta[b];
 const stripUsed = (i) => !!(preset.inputs[i] || netIn(i) || sMeta(i).kind);
 const busUsed = (b) => !!(preset.outputs[b] || netOut(b).length || bMeta(b).kind);
 const ALL = [0, 1, 2, 3, 4, 5, 6, 7];
-const usedStrips = () => ALL.filter(stripUsed), usedBuses = () => ALL.filter(busUsed);
+const usedStrips = () => shownSlots("strip", true), usedBuses = () => shownSlots("bus", true);
 // Devices go to In 1-5 / A1-A5 first, everything virtual to In 6-8 / B1-B3 first, so the
 // Advanced console's grouping still reads right.
 const freeSlot = (used, virtual) => (virtual ? [5, 6, 7, 0, 1, 2, 3, 4] : ALL).find((k) => !used(k));
@@ -122,7 +122,7 @@ function cardHTML(kind, i) {
   const id = `ec-${kind}-${i}`;
   return `<article class="ec${tagColor(kind, i) ? " tagged" : ""}" data-ch="${kind}-${i}"${s ? ` data-solo="${o.solo}"` : ""}${offDev(kind, i) ? " data-off" : ""} aria-labelledby="${id}-n"${tagStyle(kind, i)}>
     <div class="ec-head">
-      <span class="ec-ico" aria-hidden="true">${icon(ic)}</span>
+      <span class="ec-ico" draggable="true" data-drag="${kind}-${i}" title="Drag to reorder" aria-hidden="true">${icon(ic)}</span>
       <div class="ec-t"><h4 id="${id}-n" title="${esc(name)}">${esc(name)}</h4><small>${esc(s ? stripSub(i) : busSub(i))}</small></div>
       ${sendsOf(kind, i).map(([v, k]) => `<button class="net-pill" id="${id}-ns${k}" role="switch" data-netsw="${k}" aria-checked="${v.enabled !== false}"
         aria-label="Send ${esc(name)} over the network" title="Network: ${esc(v.to)}">${icon("network")}<span aria-hidden="true">${v.enabled !== false ? "On" : "Off"}</span></button>`).join("")}
@@ -182,7 +182,8 @@ function openMenu(btn) {
   menuFor = { kind, i, btn };
   const item = (act, ic, text, cls = "") => `<button role="menuitem" tabindex="-1" class="${cls}" data-act="${act}">${icon(ic)}<span>${text}</span></button>`;
   menu.innerHTML = item("tone", "sliders", "Tone…") + (kind === "strip" ? item("plays", "speaker", "Plays on…") : "") +
-    item("send", "network", "Send over network…") + item("copy", "copy", "Copy settings…") + item("rename", "edit", "Name and colour…") + (isSystem(kind, i) ? "" : `<hr>` + item("remove", "trash", "Remove", "danger"));
+    item("send", "network", "Send over network…") + item("copy", "copy", "Copy settings…") +
+    (canMove(kind, i, -1, true) ? item("moveup", "up", "Move up") : "") + (canMove(kind, i, 1, true) ? item("movedown", "down", "Move down") : "") + item("rename", "edit", "Name and colour…") + (isSystem(kind, i) ? "" : `<hr>` + item("remove", "trash", "Remove", "danger"));
   menu.setAttribute("aria-label", btn.getAttribute("aria-label"));
   menu.showPopover();
   btn.setAttribute("aria-expanded", "true");
@@ -208,7 +209,7 @@ menu.addEventListener("click", (e) => {
   const { kind, i, btn } = menuFor;
   menu.hidePopover();
   btn.focus(); // dialogs return focus here
-  ({ tone: toneDlg, plays: playsDlg, send: sendDlg, copy: copyDlg, rename: renameDlg, remove: removeCard })[t.dataset.act](kind, i);
+  ({ tone: toneDlg, plays: playsDlg, send: sendDlg, copy: copyDlg, moveup: (k, n) => moveBy(k, n, -1, true), movedown: (k, n) => moveBy(k, n, 1, true), rename: renameDlg, remove: removeCard })[t.dataset.act](kind, i);
 });
 
 // ---------- Easy dialog (add, tone, plays on, send, rename) ----------
@@ -929,4 +930,34 @@ async function addAllHeard() {
     if (slotFor(target()) === undefined && h.name) { toast("No free input for the rest. Remove one first.", { kind: "err" }); return; }
     await addNetIn({ port: h.port, name: h.name, from: h.from }, h.name);
   }
+}
+
+
+// ---------- Drag a card by its icon to reorder (the menu's Move up / Move down does the same by keyboard) ----------
+{
+  let from = null;
+  const target = (e) => e.target.closest?.("[data-ch]");
+  document.addEventListener("dragstart", (e) => {
+    const h = e.target.closest?.("[data-drag]");
+    if (!h) return;
+    from = h.dataset.drag;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", from);
+    h.closest("[data-ch]").classList.add("dragging");
+  });
+  document.addEventListener("dragover", (e) => {
+    const c = target(e);
+    if (!from || !c || c.dataset.ch.split("-")[0] !== from.split("-")[0]) return;
+    e.preventDefault();
+    for (const o of $$(".ec.over")) if (o !== c) o.classList.remove("over");
+    c.classList.toggle("over", c.dataset.ch !== from);
+  });
+  document.addEventListener("drop", (e) => {
+    const c = target(e);
+    if (!from || !c) return;
+    e.preventDefault();
+    const [kind, i] = from.split("-"), j = +c.dataset.ch.split("-")[1];
+    if (c.dataset.ch.split("-")[0] === kind && moveSlot(kind, +i, j, true)) { morph(renderAll); save(); }
+  });
+  document.addEventListener("dragend", () => { from = null; for (const o of $$(".ec.dragging, .ec.over")) o.classList.remove("dragging", "over"); });
 }

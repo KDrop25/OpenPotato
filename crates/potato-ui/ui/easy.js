@@ -279,22 +279,27 @@ function addOutputDlg() {
   </div>`);
 }
 
+// Devices not yet in the mix (OpenPotato's own cables never are offered).
+const freeDevs = (dir) => (dir === "in" ? devices.inputs : devices.outputs).filter((n) => !isOpEnd(n) && !(dir === "in" ? preset.inputs : preset.outputs).includes(n));
 function deviceStep(dir) {
-  const used = dir === "in" ? preset.inputs : preset.outputs;
-  dlgData.list = (dir === "in" ? devices.inputs : devices.outputs).filter((n) => !isOpEnd(n) && !used.includes(n));
+  dlgData.list = freeDevs(dir);
   openDlg(dir === "in" ? "Add a microphone or device" : "Add speakers or headphones", `${backBtn(dir === "in" ? "add-in" : "add-out")}
     ${dlgData.list.length ? `<div class="tiles">${dlgData.list.map((n, k) => tile(`pick-${dir}`, dir === "in" ? "mic" : "speaker", devName(n), "", k)).join("")}</div>`
       : `<div class="empty"><strong>Nothing new to add</strong><span>Every ${dir === "in" ? "recording" : "playback"} device is already added. Plug one in and try again.</span></div>`}`, "[data-v]");
 }
 
-function appStep() {
+// One entry per app (music first), and whether it already has an input.
+function uniqApps() {
   const seen = new Set();
-  dlgData.list = [...apps].sort((a, b) => b.music - a.music || a.name.localeCompare(b.name))
+  return [...apps].sort((a, b) => b.music - a.music || a.name.localeCompare(b.name))
     .filter((a) => !seen.has(a.exe.toLowerCase()) && seen.add(a.exe.toLowerCase()));
-  const added = (a) => preset.strip_meta.some((m) => m.kind === "app" && sameExe(m.app_exe, a.exe));
+}
+const appAdded = (a) => preset.strip_meta.some((m) => m.kind === "app" && sameExe(m.app_exe, a.exe));
+function appStep() {
+  dlgData.list = uniqApps();
   openDlg("Add an app", `${backBtn("add-in")}
     <p class="muted">Each app gets its own virtual cable, so you can mix it on its own. Windows asks for permission to create it.</p>
-    ${dlgData.list.length ? `<div class="tiles">${dlgData.list.map((a, k) => tile("pick-app", a.music ? "music" : "app", a.name, a.music ? "Music" : a.exe, k, added(a) ? "Already added" : "")).join("")}</div>`
+    ${dlgData.list.length ? `<div class="tiles">${dlgData.list.map((a, k) => tile("pick-app", a.music ? "music" : "app", a.name, a.music ? "Music" : a.exe, k, appAdded(a) ? "Already added" : "")).join("")}</div>`
       : `<div class="empty"><strong>No apps are playing sound</strong><span>Start the app and play something, then refresh.</span><button class="btn sm" data-act="in-app">Refresh</button></div>`}
     ${NOTE}`, "[data-v]:not(:disabled)");
 }
@@ -392,6 +397,15 @@ async function removeCableRetry(instance) {
     try { return await invoke("remove_cable", { instance }); } catch (e) { err = e; }
   }
   throw err;
+}
+
+// Device n becomes a new input (dir "in") or output; at: the strip it replaces (Advanced).
+async function addDevice(dir, n, at) {
+  const k = at ?? freeSlot(dir === "in" ? stripUsed : busUsed, false);
+  if (k === undefined) return full(dir === "in" ? "inputs" : "outputs");
+  try { await releaseStrip(at); } catch (e) { return driverFail(e); }
+  await change(() => (dir === "in" ? putStrip(k, n, { kind: "device" }) : putBus(k, n, { kind: "device" })), at === undefined);
+  done(`${devName(n)} added`);
 }
 
 async function addApp(a) {
@@ -564,7 +578,10 @@ async function removeCard(kind, i) {
   const name = cardName(kind, i), k = kind === "strip" ? stripKind(i) : busKind(i);
   const extra = { app: " Its virtual cable is removed too; Windows may ask for permission.", desktop: " Windows goes back to your previous sound output.",
     apps: " Windows goes back to your previous microphone." }[k] ?? "";
-  if (!(await confirmDialog(`Remove ${name}?`, `It stops playing through OpenPotato.${extra}`, "Remove"))) return;
+  if (await confirmDialog(`Remove ${name}?`, `It stops playing through OpenPotato.${extra}`, "Remove")) await removeNow(kind, i);
+}
+async function removeNow(kind, i) {
+  const name = cardName(kind, i), k = kind === "strip" ? stripKind(i) : busKind(i);
   try {
     if (kind === "strip") await releaseStrip(i);
     else if (k === "apps") await invoke("restore_default_recording");
@@ -693,15 +710,8 @@ dlg.addEventListener("click", async (e) => {
     case "out-apps": return confirmStep("Send to apps", "add-out", "OpenPotato Mic becomes your PC's default microphone, so call and recording apps hear this mix. Your previous microphone is remembered and comes back when you remove this.", "pick-apps", "Use OpenPotato Mic");
     case "in-net": return netInStep();
     case "out-net": return netOutStep();
-    case "pick-in": case "pick-out": {
-      const dir = t.dataset.act === "pick-in", used = dir ? stripUsed : busUsed, at = dir ? target() : undefined;
-      const k = at ?? freeSlot(used, false);
-      if (k === undefined) return full(dir ? "inputs" : "outputs");
-      const n = dlgData.list[v];
-      try { await releaseStrip(at); } catch (e) { return driverFail(e); }
-      await change(() => (dir ? putStrip(k, n, { kind: "device" }) : putBus(k, n, { kind: "device" })), at === undefined);
-      return done(`${devName(n)} added`);
-    }
+    case "pick-in": return addDevice("in", dlgData.list[v], target());
+    case "pick-out": return addDevice("out", dlgData.list[v]);
     case "pick-app": return addApp(dlgData.list[v]);
     case "pick-desktop": return addDesktop();
     case "pick-apps": return addToApps();
@@ -936,9 +946,7 @@ async function liveHeard() {
   const token = (dlgData.live = Symbol()), rows = new Map(), bind = preset.bind_ip ?? "";
   invoke("peers", { bind }).then((l) => { if (dlgData.live === token) drawFound("e-peers", l, "peer-in", "No other OpenPotato PCs found. They need “Let other PCs find this one” turned on."); }).catch(() => {});
   while (dlgData.live === token && dlg.open && $("#e-heard")) {
-    let list, scanned = true;
-    try { list = await invoke("vban_scan", { port: 6980, bind }); }
-    catch { scanned = false; list = ((await invoke("status").catch(() => null))?.heard ?? []).filter((h) => h.port === 6980 && h.age_ms < 1500); }
+    const [list, scanned] = await heardNow(bind);
     if (dlgData.live !== token || !$("#e-heard")) return;
     const now = performance.now();
     for (const h of list) rows.set(heardKey(h), { ...h, key: heardKey(h), seen: now });
@@ -947,6 +955,11 @@ async function liveHeard() {
     drawLiveHeard(now);
     if (!scanned) await new Promise((r) => setTimeout(r, 500));
   }
+}
+// Streams arriving on port 6980; while a session already listens there, what it hears.
+async function heardNow(bind) {
+  try { return [await invoke("vban_scan", { port: 6980, bind }), true]; }
+  catch { return [((await invoke("status").catch(() => null))?.heard ?? []).filter((h) => h.port === 6980 && h.age_ms < 1500), false]; }
 }
 function drawLiveHeard(now) {
   const rows = dlgData.heard ?? [], box = $("#e-heard");
@@ -966,4 +979,58 @@ async function addAllHeard() {
     if (slotFor(target()) === undefined && h.name) { toast("No free input for the rest. Remove one first.", { kind: "err" }); return; }
     await addNetIn({ port: h.port, name: h.name, from: h.from }, h.name);
   }
+}
+
+// ---------- Phone remote: add and remove (settings.js checks the phone's JSON first) ----------
+// The phone adds by key: a device name, an app exe or a heardKey, resolved here against what
+// is really free, so a stale or forged key does nothing.
+let phoneHeard = []; // streams the last phone scan found
+let phoneScanning = false;
+function phoneAdds() {
+  const dev = (dir) => freeDevs(dir).map((n) => ({ key: n, name: devName(n) }));
+  return { inputs: dev("in"), outputs: dev("out"),
+    apps: uniqApps().filter((a) => !appAdded(a)).map((a) => ({ key: a.exe, name: a.name, music: !!a.music })),
+    desktop: !usedStrips().some((i) => stripKind(i) === "desktop"),
+    net: phoneHeard.filter((h) => !heardAdded(h)).map((h) => ({ key: heardKey(h), name: h.name || "(unnamed)", from: knownPeers.get(h.from) ?? h.from })),
+    error: phoneErr && Date.now() - phoneErr.at < 20000 ? phoneErr.msg : null };
+}
+let phoneErr = null; // the last failed phone add (the PC shows it as a toast; the phone shows it too)
+async function phoneScan() {
+  if (phoneScanning) return;
+  phoneScanning = true;
+  try {
+    const [d, a, [h]] = await Promise.all([invoke("devices").catch(() => null), invoke("apps").catch(() => null), heardNow(preset.bind_ip ?? "")]);
+    if (d && JSON.stringify(d) !== JSON.stringify(devices)) { devices = d; renderAll(); }
+    if (a) apps = a;
+    phoneHeard = h;
+  } finally { phoneScanning = false; }
+}
+// Phone adds run one at a time (an app's cable waits on a Windows prompt); error toasts raised
+// while adding are passed back to the phone through phoneAdds().error.
+let phoneQueue = Promise.resolve();
+function phoneAdd(what, key) {
+  phoneQueue = phoneQueue.then(async () => {
+    const real = toast;
+    toast = (msg, o) => { if (o?.kind === "err") phoneErr = { msg: String(msg), at: Date.now() }; return real(msg, o); };
+    try { await phoneAddNow(what, key); } catch (e) { toast(String(e), { kind: "err" }); } finally { toast = real; }
+  });
+  return phoneQueue;
+}
+// The phone always takes the next free slot: once the key is known, drop any desktop dialog (and the strip it targets).
+function closeForPhone() {
+  if (dlg.open) dlg.close();
+  dlgData = {};
+}
+async function phoneAddNow(what, key) {
+  if (what === "in" || what === "out") { if (freeDevs(what).includes(key)) { closeForPhone(); return addDevice(what, key); } }
+  else if (what === "app") { const a = uniqApps().find((x) => x.exe === key && !appAdded(x)); if (a) { closeForPhone(); return addApp(a); } }
+  else if (what === "desktop") { if (phoneAdds().desktop) { closeForPhone(); return addDesktop(); } }
+  else if (what === "net") {
+    const h = phoneHeard.find((x) => heardKey(x) === key && !heardAdded(x));
+    if (h) { closeForPhone(); return addNetIn({ port: h.port, name: h.name, from: h.from }, h.name); }
+  }
+}
+// The phone asked "are you sure" already; system devices are not removable here either.
+function phoneRemove(kind, i) {
+  if ((kind === "strip" ? stripUsed(i) : busUsed(i)) && !isSystem(kind, i)) return removeNow(kind, i);
 }

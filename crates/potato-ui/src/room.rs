@@ -36,7 +36,7 @@ use windows::{
 
 type Res<T> = Result<T, String>;
 
-fn e(err: windows::core::Error) -> String {
+pub(crate) fn e(err: windows::core::Error) -> String {
     err.message()
 }
 
@@ -66,6 +66,11 @@ static CFG: Mutex<Config> = Mutex::new(Config {
 
 pub fn configure(c: Config) {
     *CFG.lock().unwrap() = c;
+}
+
+/// Room controls (and Bluetooth pairing) are opt-in.
+pub(crate) fn enabled() -> bool {
+    CFG.lock().unwrap().enabled
 }
 
 fn cfg() -> Config {
@@ -485,7 +490,7 @@ pub fn bluetooth() -> Vec<BtDevice> {
         .collect()
 }
 
-fn bt_radio() -> Option<Radio> {
+pub(crate) fn bt_radio() -> Option<Radio> {
     let all = Radio::GetRadiosAsync().ok()?.join().ok()?;
     all.into_iter()
         .find(|r| r.Kind().ok() == Some(RadioKind::Bluetooth))

@@ -28,6 +28,8 @@ mod media;
 mod pcs;
 mod remote;
 #[cfg(windows)]
+mod pair;
+#[cfg(windows)]
 mod room;
 mod update;
 #[cfg(windows)]

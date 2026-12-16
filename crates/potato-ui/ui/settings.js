@@ -430,7 +430,9 @@ function onRemote(a) {
     if (a.op !== "set" || Number.isFinite(a.db)) runGroup(a.id, a.op, a.db);
   } else if (a.type === "loudness" && (a.kind === "strip" || a.kind === "bus") && okIdx(a.i) && typeof a.on === "boolean") {
     setLoudness(a.kind, a.i, a.on, Number.isFinite(a.db) ? a.db : undefined);
-  }
+  } else if (a.type === "scan") phoneScan();
+  else if (a.type === "add" && ["in", "out", "app", "desktop", "net"].includes(a.what) && typeof a.key === "string") phoneAdd(a.what, a.key);
+  else if (a.type === "remove" && (a.kind === "strip" || a.kind === "bus") && okIdx(a.i)) phoneRemove(a.kind, a.i);
 }
 
 // ---------- Route volumes, loudness and groups (math in groups.js) ----------
@@ -529,7 +531,8 @@ function mixerState() {
     return { i, label: label(kind, i), name: kind === "strip" ? stripName(i) : busName(i), db: r1(dbOf(o.gain)), mute: o.mute,
       level: +shown[kind === "strip" ? i : 8 + i].toFixed(2), loudness: o.loudness ?? { enabled: false, db: 6 },
       ...(kind === "strip" ? { routes: o.routes, route_db: (o.route_db ?? Array(8).fill(0)).map(r1) }
-        : { auto_limit: o.auto_limit !== false, boosted: boosted(g, i), limiting: limiting(g, i) }) };
+        : { auto_limit: o.auto_limit !== false, boosted: boosted(g, i), limiting: limiting(g, i) }),
+      ...(isSystem(kind, i) ? { system: true } : {}) }; // the phone offers no Remove for these
   };
   return {
     running,
@@ -537,6 +540,7 @@ function mixerState() {
     buses: shownSlots("bus", true).map((i) => ch("bus", i)),
     names: { strips: g.strips.map((_, i) => ch("strip", i).name), buses: BUS.map((_, i) => ch("bus", i).name) },
     groups: (preset.groups ?? []).map((x) => ({ id: x.id, name: x.name, level_db: r1(x.level_db ?? 0), muted: groupMuted(g, x) })),
+    add: phoneAdds(), // what the phone may add: only things not in the mix yet
   };
 }
 

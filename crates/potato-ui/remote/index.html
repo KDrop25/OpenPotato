@@ -107,6 +107,15 @@ input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius
 .ch .full { grid-column: 1 / -1; }
 .ch select { min-height: 48px; padding: 0 var(--s3); font: inherit; color: inherit; border-radius: var(--r-md); border: 1px solid var(--line-strong); background: var(--surface-2); }
 .act[data-arm] { background: var(--mute); border-color: var(--mute); color: var(--mute-ink); }
+.act[aria-disabled="true"] { opacity: .6; }
+/* Section header with its Add button; the add panel under it. */
+.sh { display: flex; align-items: center; gap: var(--s2); }
+.sh h2 { flex: 1; }
+.addp { margin-bottom: var(--s3); }
+.addp h3 { font-size: 14px; font-weight: 600; color: var(--text-2); margin: var(--s4) 0 var(--s2); }
+.addp .note { flex: 1; color: var(--text-3); font-size: 14px; }
+.addp .banner { margin: 0 0 var(--s3); }
+.ch .rm { grid-column: 1 / -1; justify-self: end; }
 </style>
 </head>
 <body>
@@ -127,9 +136,12 @@ input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius
   <section aria-labelledby="h-media"><h2 id="h-media">Now playing</h2><div class="stack" id="media"></div></section>
   <div id="page-mix" role="tabpanel" aria-labelledby="tab-mix">
   <button class="power" id="power" aria-pressed="false" hidden><span class="knob" aria-hidden="true"></span><span><strong id="power-text">Audio is off</strong><small>Tap to turn the mixer on or off</small></span></button>
-  <section aria-labelledby="h-in" id="sec-in" hidden><h2 id="h-in">Inputs</h2><div class="card" id="ins"></div></section>
+  <p class="banner" id="mix-err" role="alert" hidden></p>
+  <section aria-labelledby="h-in" id="sec-in" hidden><div class="sh"><h2 id="h-in">Inputs</h2><button class="act" data-addp="in" aria-expanded="false" aria-controls="add-in">Add</button></div>
+    <div class="card addp" id="add-in" role="region" aria-label="Add an input" hidden></div><div class="card" id="ins"></div></section>
   <section aria-labelledby="h-grp" id="sec-grp" hidden><h2 id="h-grp">Groups</h2><div class="card" id="grps"></div></section>
-  <section aria-labelledby="h-out" id="sec-out" hidden><h2 id="h-out">Outputs</h2><div class="card" id="outs"></div></section>
+  <section aria-labelledby="h-out" id="sec-out" hidden><div class="sh"><h2 id="h-out">Outputs</h2><button class="act" data-addp="out" aria-expanded="false" aria-controls="add-out">Add</button></div>
+    <div class="card addp" id="add-out" role="region" aria-label="Add an output" hidden></div><div class="card" id="outs"></div></section>
   <section aria-labelledby="h-apps"><h2 id="h-apps">Apps</h2><div class="card" id="apps"></div></section>
   </div>
   <div id="page-room" role="tabpanel" aria-labelledby="tab-room" hidden>
@@ -227,17 +239,19 @@ async function api(path, body) {
   return r.status === 204 ? null : r.json();
 }
 const act = (a) => api("/api/action", a).catch(() => {});
-let errT;
-function showRoomErr(msg) {
-  const el = $("#room-err");
+function showRoomErr(msg, id = "room-err") {
+  const el = $(`#${id}`);
   el.textContent = msg;
   el.hidden = false;
-  clearTimeout(errT);
-  errT = setTimeout(() => { el.hidden = true; }, 6000);
+  clearTimeout(el.hideT);
+  el.hideT = setTimeout(() => { el.hidden = true; }, 6000);
 }
 // Room actions can fail for real reasons (422 {error}); slow ones report later through state.error.
 const roomAct = (a) => api("/api/action", a).catch((e) => showRoomErr(e.message));
 let busy = [], lastErr = null;
+// Mixer add/remove errors show in the open add panel, else at the top of the Mixer page.
+const mixErr = (msg) => showRoomErr(msg, openAdd ? `${openAdd}-err` : "mix-err");
+const mixAct = (a) => api("/api/action", a).catch((e) => mixErr(e.message));
 
 function lock() {
   locked = true;
@@ -257,7 +271,7 @@ function setConn(ok) {
 // slider under a finger is never replaced.
 const shapes = {};
 function list(box, key, items, row, update, empty) {
-  const sig = JSON.stringify(items.map((x) => [x.key, x.name, x.label, x.app]));
+  const sig = JSON.stringify(items.map((x) => [x.key, x.name, x.label, x.app, x.sig]));
   if (shapes[key] !== sig) {
     shapes[key] = sig;
     box.innerHTML = items.length ? items.map(row).join("") : `<p class="empty">${empty}</p>`;
@@ -268,14 +282,15 @@ const dragging = (id) => document.activeElement?.id === id && document.activeEle
 const fresh = (id) => Date.now() - (touched.get(id) ?? 0) > 1500 && !dragging(id);
 
 const dbText = (db) => (db <= -60 ? "−∞ dB" : `${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`);
-const row = (c, min, max, step, tag) => `<div class="ch">
+const row = (c, min, max, step, tag, extra = "") => `<div class="ch">
   <div class="name"><strong>${esc(c.name)}</strong>${tag ? `<small>${esc(tag)}</small>` : ""}</div>
   <output id="${c.key}-o"></output>
   <label class="vh" for="${c.key}-v">${esc(c.name)} volume</label>
   <input type="range" id="${c.key}-v" min="${min}" max="${max}" step="${step}" data-k="${c.key}">
   <button class="mute" id="${c.key}-m" data-k="${c.key}" aria-label="Mute ${esc(c.name)}">Mute</button>
-  <div class="lvl" aria-hidden="true"><i id="${c.key}-l"></i></div></div>`;
-const chRow = (c) => row(c, -60, 12, 0.5, c.name !== c.label ? c.label : "")
+  <div class="lvl" aria-hidden="true"><i id="${c.key}-l"></i></div>${extra}</div>`;
+const chRow = (c) => row(c, -60, 12, 0.5, c.name !== c.label ? c.label : "", c.system ? ""
+  : `<button class="act rm" data-rm="${c.kind}" data-i="${c.i}" aria-label="Remove ${esc(c.name)}">Remove</button>`)
   + (c.kind === "strip" ? `<details class="plays"><summary>Plays on</summary><div id="${c.key}-r"></div></details>` : "");
 const appRow = (a) => row(a, 0, 100, 1, a.music ? "Music" : "");
 
@@ -342,6 +357,68 @@ function btUpdate(d) {
 const hostRow = (h) => `<div class="ch"><div class="name"><strong>${esc(h.name)}</strong></div>
   <button class="act" data-host="${h.id}" aria-label="Turn off the screens of ${esc(h.name)}">Screen off</button></div>`;
 
+// ---------- Add inputs and outputs (Mixer page) ----------
+// One panel open at a time. Lists come from state.mixer.add (only what is not in the mix yet)
+// and state.scan (nearby Bluetooth). Keys go back to the PC as they came.
+let openAdd = null, pairingWas = [], scanErr = null, addErr = null;
+const addPanel = (dir) => `<p class="banner" id="${dir}-err" role="alert" hidden></p>
+  <div class="sh"><button class="act" id="${dir}-scan" data-scan>Scan</button><span class="note" id="${dir}-scan-s" role="status"></span>
+    <button class="act" data-addp="${dir}">Close</button></div>
+  <div id="${dir}-btg"><h3>Nearby Bluetooth</h3><div id="${dir}-bt"></div></div>
+  <h3>Devices</h3><div id="${dir}-dev"></div>
+  ${dir === "in" ? `<h3>Apps</h3><p class="note">Each app gets its own input. Windows may ask for permission on the PC.</p><div id="in-app"></div>
+  <h3>Desktop audio</h3><div id="in-desk"></div><h3>Network streams</h3><div id="in-net"></div>` : ""}`;
+const addRow = (x) => `<div class="ch"><div class="name"><strong>${esc(x.name)}</strong>${x.tag ? `<small>${esc(x.tag)}</small>` : ""}</div>
+  <button class="act" id="${x.key}" data-what="${x.what}" data-v="${esc(x.label)}" aria-label="${x.what === "pair" ? "Pair" : "Add"} ${esc(x.name)}"></button></div>`;
+let pairing = [];
+function addUpdate(x) {
+  const b = $(`#${x.key}`), since = Date.now() - (touched.get(`add:${x.label}`) ?? 0);
+  const t = x.what === "pair" ? (pairing.includes(x.label) || since < 1500 ? "Pairing…" : "Pair")
+    : since < 15000 ? "Adding…" : "Add"; // an app can wait on a Windows prompt
+  if (b.textContent !== t) b.textContent = t;
+}
+function toggleAdd(dir) {
+  const open = openAdd !== dir;
+  if (openAdd) { $(`#add-${openAdd}`).hidden = true; $(`[aria-controls=add-${openAdd}]`).setAttribute("aria-expanded", "false"); }
+  openAdd = open ? dir : null;
+  if (open) {
+    const p = $(`#add-${dir}`);
+    if (!p.firstChild) p.innerHTML = addPanel(dir);
+    p.hidden = false;
+    $(`[aria-controls=add-${dir}]`).setAttribute("aria-expanded", "true");
+    if (state) renderAdd(state);
+    $(`#${dir}-scan`).focus();
+  } else $(`[aria-controls=add-${dir}]`).focus();
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openAdd) toggleAdd(openAdd); });
+function renderAdd(s) {
+  const sc = s.scan, add = s.mixer?.add;
+  pairing = sc?.pairing ?? [];
+  if (pairingWas.some((id) => !pairing.includes(id))) mixAct({ type: "scan" }); // a pairing ended: look again for its audio device
+  pairingWas = pairing;
+  if (sc?.error && sc.error !== scanErr) mixErr(sc.error);
+  if (add?.error && add.error !== addErr) mixErr(add.error);
+  addErr = add?.error;
+  scanErr = sc?.error ?? null;
+  if (!openAdd || !add) return;
+  const dir = openAdd, items = (arr, what, tag) => (arr ?? []).map((x, k) => ({ key: `${dir}-${what}${k}`, what, name: x.name, label: x.key, tag: tag?.(x) }));
+  const sb = $(`#${dir}-scan`), searching = !!sc?.running || !fresh(sb.id);
+  const st = $(`#${dir}-scan-s`), note = sc?.running ? "Looking for nearby Bluetooth devices…" : "";
+  if (sb.textContent !== (searching ? "Searching…" : "Scan")) sb.textContent = searching ? "Searching…" : "Scan";
+  sb.setAttribute("aria-disabled", String(searching));
+  if (st.textContent !== note) st.textContent = note; // unchanged text is not announced again
+  $(`#${dir}-btg`).hidden = !sc;
+  list($(`#${dir}-bt`), `${dir}-bt`, (sc?.found ?? []).map((d) => ({ key: `${dir}-pair${d.id.replace(/\W/g, "_")}`, what: "pair", name: d.name, label: d.id, tag: BT_KIND[d.kind] ?? "Device" })),
+    addRow, addUpdate, "Tap Scan to look for Bluetooth speakers and headphones. Put them in pairing mode first.");
+  list($(`#${dir}-dev`), `${dir}-dev`, items(dir === "in" ? add.inputs : add.outputs, dir), addRow, addUpdate,
+    `Every ${dir === "in" ? "recording" : "playback"} device is already added. Plug one in or pair one, then tap Scan.`);
+  if (dir !== "in") return;
+  list($("#in-app"), "in-app", items(add.apps, "app", (a) => (a.music ? "Music" : "")), addRow, addUpdate, "No new apps are playing sound. Play something, then tap Scan.");
+  list($("#in-desk"), "in-desk", add.desktop ? [{ key: "in-desktop", what: "desktop", name: "Desktop audio", label: "desktop", tag: "Everything the PC plays" }] : [],
+    addRow, addUpdate, "Desktop audio is already added.");
+  list($("#in-net"), "in-net", items(add.net, "net", (n) => n.from), addRow, addUpdate, "Tap Scan to look for streams other PCs send here.");
+}
+
 let mediaItems = [];
 // Two pages: the mixer and the room controls (only offered while room controls are on).
 let page = keep("op.page") === "room" ? "room" : "mix";
@@ -376,7 +453,7 @@ function render(s) {
       $("#power").setAttribute("aria-pressed", String(mx.running));
       $("#power-text").textContent = mx.running ? "Audio is on" : "Audio is off";
     }
-    const chans = (arr, kind) => (arr ?? []).map((c) => ({ ...c, kind, key: `${kind}${c.i}` }));
+    const chans = (arr, kind) => (arr ?? []).map((c) => ({ ...c, kind, key: `${kind}${c.i}`, sig: !!c.system }));
     list($("#ins"), "ins", chans(mx.strips, "strip"), chRow, chUpdate, "No inputs are in use.");
     list($("#outs"), "outs", chans(mx.buses, "bus"), chRow, chUpdate, "No outputs are in use.");
     // Each input's volume on each output (route_db); "Mute" switches that route off.
@@ -390,6 +467,7 @@ function render(s) {
     list($("#grps"), "grps", (mx.groups ?? []).map((x) => ({ ...x, key: `g${x.id}` })), (c) => row(c, -60, 12, 0.5, ""),
       (c) => update(c, c.level_db, dbText, c.muted, 0), "");
   }
+  renderAdd(s);
   mediaItems = (s.media ?? []).slice(0, 3).map((m, k) => ({ ...m, key: `m${k}` }));
   list($("#media"), "media", mediaItems, mediaRow, mediaUpdate, "Nothing is playing.");
   list($("#apps"), "apps", (s.apps ?? []).map((a) => ({ ...a, key: `a${a.pid}` })), appRow, appUpdate, "No apps are playing sound.");
@@ -498,7 +576,18 @@ document.addEventListener("click", (e) => {
     touched.set(b.id, Date.now());
     b.textContent = b.dataset.op === "connect" ? "Connecting…" : "Disconnecting…";
     roomAct({ type: "bt", id: b.dataset.bt, op: b.dataset.op });
-  } else if (b.dataset.btrm) {
+  } else if (b.dataset.addp) toggleAdd(b.dataset.addp);
+  else if (b.hasAttribute("data-scan")) {
+    if (b.getAttribute("aria-disabled") === "true") return;
+    touched.set(b.id, Date.now());
+    b.textContent = "Searching…";
+    mixAct({ type: "scan" });
+  } else if (b.dataset.what) {
+    if (Date.now() - (touched.get(`add:${b.dataset.v}`) ?? 0) < 15000) return; // already adding or pairing this one
+    touched.set(`add:${b.dataset.v}`, Date.now());
+    addUpdate({ key: b.id, what: b.dataset.what, label: b.dataset.v });
+    mixAct(b.dataset.what === "pair" ? { type: "bt_pair", id: b.dataset.v } : { type: "add", what: b.dataset.what, key: b.dataset.v });
+  } else if (b.dataset.btrm || b.dataset.rm) {
     if (!b.hasAttribute("data-arm")) { // first tap arms; a second tap within 3 s removes
       b.setAttribute("data-arm", "");
       b.textContent = "Tap again to remove";
@@ -507,7 +596,9 @@ document.addEventListener("click", (e) => {
     }
     b.removeAttribute("data-arm");
     b.textContent = "Removing…";
-    roomAct({ type: "bt", id: b.dataset.btrm, op: "remove" });
+    setTimeout(() => { if (b.isConnected && b.textContent === "Removing…") b.textContent = "Remove"; }, 8000);
+    if (b.dataset.rm) mixAct({ type: "remove", kind: b.dataset.rm, i: +b.dataset.i });
+    else roomAct({ type: "bt", id: b.dataset.btrm, op: "remove" });
   } else if (b.classList.contains("mute")) {
     const on = b.getAttribute("aria-pressed") !== "true";
     b.setAttribute("aria-pressed", String(on));

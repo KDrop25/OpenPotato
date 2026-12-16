@@ -434,6 +434,7 @@ fn dispatch(
                 "media": platform::media(),
                 "apps": platform::apps(),
                 "room": platform::room(),
+                "scan": platform::scan(),
             }),
         ),
         ("POST", "/api/action") => {
@@ -468,8 +469,14 @@ mod platform {
     pub fn room() -> Value {
         crate::room::state()
     }
+    pub fn scan() -> Value {
+        crate::pair::state()
+    }
     pub fn act(a: &Value) -> Option<Result<(), String>> {
         if let Some(r) = crate::room::act(a) {
+            return Some(r);
+        }
+        if let Some(r) = crate::pair::act(a) {
             return Some(r);
         }
         let pid = || {
@@ -504,8 +511,11 @@ mod platform {
     pub fn room() -> Value {
         Value::Null
     }
+    pub fn scan() -> Value {
+        Value::Null
+    }
     pub fn act(a: &Value) -> Option<Result<(), String>> {
-        matches!(a["type"].as_str()?, "media" | "app_volume" | "app_mute")
+        matches!(a["type"].as_str()?, "media" | "app_volume" | "app_mute" | "bt_pair")
             .then(|| Err("not supported on this system".to_string()))
     }
 }

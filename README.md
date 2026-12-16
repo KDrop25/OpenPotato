@@ -39,7 +39,9 @@ of its owner.
 - Room controls on the phone (Windows, off by default; Settings, Phone remote): switch monitors
   off and on over DDC/CI while chosen ones (the TV) stay on, set monitor brightness and input,
   system volume, Bluetooth on/off and paired devices (connect, disconnect, remove), and run a
-  screen-off command on other PCs over SSH key login.
+  screen-off command on other PCs over SSH key login. With room controls on, the phone can also
+  scan for and pair nearby Bluetooth devices, and add or remove inputs and outputs (devices, apps,
+  desktop audio, network streams) from the Mixer page.
 - Control other PCs: paste another PC's Phone remote link under Settings, Other PCs (LAN or
   Tailscale only) and control its levels, mutes and audio on/off from this PC.
 - Network audio over VBAN (spec revision 13): scan for streams sent to this PC and add them in

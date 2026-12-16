@@ -10,18 +10,20 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use windows_collections::{IIterable, IMapView};
 use windows::{
     core::HSTRING,
     Devices::{
         Bluetooth::{BluetoothDevice, BluetoothLEDevice, BluetoothMajorClass},
         Enumeration::{
-            DeviceInformation, DeviceInformationCustomPairing, DeviceInformationUpdate,
-            DevicePairingKinds, DevicePairingRequestedEventArgs, DevicePairingResultStatus,
+            DeviceInformation, DeviceInformationCustomPairing, DeviceInformationKind,
+            DeviceInformationUpdate, DevicePairingKinds, DevicePairingRequestedEventArgs, DevicePairingResultStatus,
             DeviceWatcher,
         },
         Radios::RadioState,
     },
-    Foundation::TypedEventHandler,
+    core::IInspectable,
+    Foundation::{IReference, TypedEventHandler},
     Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED},
 };
 
@@ -123,14 +125,25 @@ fn watchers() -> windows::core::Result<Vec<DeviceWatcher>> {
     }
 }
 
+/// Device class, read from the scan itself: unpaired devices can't be opened as BluetoothDevice yet.
+const COD_MAJOR: &str = "System.Devices.Aep.Bluetooth.Cod.Major";
+const LE_CATEGORY: &str = "System.Devices.Aep.Bluetooth.Le.Appearance.Category";
+
 fn watch(selector: &HSTRING, le: bool) -> windows::core::Result<DeviceWatcher> {
-    let w = DeviceInformation::CreateWatcherAqsFilter(selector)?;
+    let props = IIterable::<HSTRING>::from(vec![HSTRING::from(COD_MAJOR), HSTRING::from(LE_CATEGORY)]);
+    let w = DeviceInformation::CreateWatcherWithKindAqsFilterAndAdditionalProperties(
+        selector,
+        &props,
+        DeviceInformationKind::AssociationEndpoint,
+    )?;
     w.Added(&TypedEventHandler::<DeviceWatcher, DeviceInformation>::new(move |_, info| {
-        seen(&info.ok()?.Id()?, le);
+        let info = info.ok()?;
+        seen(&info.Id()?, le, info.Properties().ok().and_then(|p| prop_kind(&p, le)));
         Ok(())
     }))?;
     w.Updated(&TypedEventHandler::<DeviceWatcher, DeviceInformationUpdate>::new(move |_, info| {
-        seen(&info.ok()?.Id()?, le);
+        let info = info.ok()?;
+        seen(&info.Id()?, le, info.Properties().ok().and_then(|p| prop_kind(&p, le)));
         Ok(())
     }))?;
     w.Removed(&TypedEventHandler::<DeviceWatcher, DeviceInformationUpdate>::new(move |_, info| {
@@ -143,10 +156,19 @@ fn watch(selector: &HSTRING, le: bool) -> windows::core::Result<DeviceWatcher> {
 }
 
 /// Resolves a device off the watcher's thread. Its name can arrive late, so Updated retries until it has one.
-fn seen(id: &HSTRING, le: bool) {
+fn seen(id: &HSTRING, le: bool, hint: Option<&'static str>) {
     let id = id.to_string();
-    if FOUND.lock().unwrap().iter().any(|d| d.id == id) {
-        return;
+    {
+        let mut found = FOUND.lock().unwrap();
+        if let Some(d) = found.iter_mut().find(|d| d.id == id) {
+            // A later update can carry the class the first event lacked.
+            if d.kind == "other" {
+                if let Some(k) = hint.filter(|k| *k != "other") {
+                    d.kind = k;
+                }
+            }
+            return;
+        }
     }
     {
         let mut busy = RESOLVING.lock().unwrap();
@@ -157,12 +179,12 @@ fn seen(id: &HSTRING, le: bool) {
     }
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let _ = resolve(&id, le);
+        let _ = resolve(&id, le, hint);
         RESOLVING.lock().unwrap().retain(|r| *r != id);
     });
 }
 
-fn resolve(id: &str, le: bool) -> windows::core::Result<()> {
+fn resolve(id: &str, le: bool, hint: Option<&'static str>) -> windows::core::Result<()> {
     let hid = HSTRING::from(id);
     let name = DeviceInformation::CreateFromIdAsync(&hid)?.join()?.Name()?.to_string();
     if name.is_empty() {
@@ -173,7 +195,7 @@ fn resolve(id: &str, le: bool) -> windows::core::Result<()> {
     if crate::room::bluetooth().iter().any(|d| d.name == name) {
         return Ok(());
     }
-    let kind = kind_of(&hid, le).unwrap_or("other");
+    let kind = hint.filter(|k| *k != "other").or_else(|| kind_of(&hid, le).ok()).unwrap_or("other");
     let mut found = FOUND.lock().unwrap();
     if found.iter().any(|d| d.name == name && d.id != id) {
         return Ok(());
@@ -193,6 +215,23 @@ fn kind_of(id: &HSTRING, le: bool) -> windows::core::Result<&'static str> {
     }
 }
 
+/// The scan's class property: Cod.Major for classic, the appearance category for BLE.
+fn prop_kind(p: &IMapView<HSTRING, IInspectable>, le: bool) -> Option<&'static str> {
+    let v = p.Lookup(&HSTRING::from(if le { LE_CATEGORY } else { COD_MAJOR })).ok()?;
+    let n = number(&v)?;
+    Some(if le { le_kind(n as u16) } else { major_kind(BluetoothMajorClass(n as i32)) })
+}
+
+/// A boxed integer of whatever width the property uses.
+fn number(v: &IInspectable) -> Option<u32> {
+    use windows::core::Interface;
+    v.cast::<IReference<u8>>().and_then(|r| r.Value()).map(u32::from)
+        .or_else(|_| v.cast::<IReference<u16>>().and_then(|r| r.Value()).map(u32::from))
+        .or_else(|_| v.cast::<IReference<u32>>().and_then(|r| r.Value()))
+        .or_else(|_| v.cast::<IReference<i32>>().and_then(|r| r.Value()).map(|n| n as u32))
+        .ok()
+}
+
 /// Classic devices: the class-of-device major class.
 fn major_kind(m: BluetoothMajorClass) -> &'static str {
     match m {
@@ -202,12 +241,12 @@ fn major_kind(m: BluetoothMajorClass) -> &'static str {
     }
 }
 
-/// BLE devices: GAP appearance category. HID (0x03C0, with gamepads inside it), audio sink and source,
-/// and wearable audio (headphones).
+/// BLE devices: the GAP appearance category (appearance >> 6, as WinRT reports it). HID (gamepads
+/// inside it), audio sink and source, wearable audio (headphones) and hearing aids.
 fn le_kind(cat: u16) -> &'static str {
-    match cat & 0xFFC0 {
-        0x03C0 => "input",
-        0x0840 | 0x0880 | 0x0940 => "audio",
+    match cat {
+        0x0F => "input",
+        0x21 | 0x22 | 0x25 | 0x29 => "audio",
         _ => "other",
     }
 }
@@ -290,9 +329,9 @@ mod tests {
         assert_eq!(major_kind(BluetoothMajorClass::AudioVideo), "audio");
         assert_eq!(major_kind(BluetoothMajorClass::Peripheral), "input");
         assert_eq!(major_kind(BluetoothMajorClass::Computer), "other");
-        assert_eq!(le_kind(0x03C4), "input");
-        assert_eq!(le_kind(0x0940), "audio");
-        assert_eq!(le_kind(0x0080), "other");
+        assert_eq!(le_kind(0x03C4 >> 6), "input");
+        assert_eq!(le_kind(0x0941 >> 6), "audio");
+        assert_eq!(le_kind(0x0080 >> 6), "other");
     }
 
     /// Live: scans for about 12 s and prints the state (needs Bluetooth on).

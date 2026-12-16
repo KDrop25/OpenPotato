@@ -572,12 +572,53 @@ $("#rm-new").addEventListener("click", () => { // revoke: old links stop working
   invoke("remote_stop").catch(() => {}).then(() => setRemote(true)).then(() => toast("New link made. Phones and PCs with the old link must add it again."));
 });
 
+// ---------- Room controls (phone: monitors, system volume, Bluetooth, other PCs; Windows only) ----------
+let room = { enabled: false, keep_on: [], hosts: [], ...store.get("op.room", {}) };
+let roomMons = null; // room_monitors() result; null = not loaded or unavailable
+
+function pushRoom() {
+  store.set("op.room", room);
+  invoke("room_config", { cfg: { ...room, hosts: room.hosts.filter((h) => h.ssh.trim() && h.off.trim()) } }).catch(() => {});
+}
+
+async function renderRoom() {
+  $("#room-on").checked = room.enabled;
+  $("#room-more").hidden = !room.enabled;
+  if (!room.enabled) return;
+  try { roomMons ??= await invoke("room_monitors"); } catch { roomMons = []; }
+  $("#room-mons").innerHTML = roomMons.length ? roomMons.map((m) => `<label class="check"><input type="checkbox" data-keep="${esc(m.id)}"${room.keep_on.includes(m.id) ? " checked" : ""}> <span>${esc(m.name)}</span></label>`).join("")
+    : `<p class="hint">No monitors found that can be switched off.</p>`;
+  $("#room-hosts").innerHTML = room.hosts.map((h, k) => `<div class="hk-row">
+    <div class="field"><label for="rh-n${k}">Name</label><input class="input" id="rh-n${k}" data-rh="${k}" data-f="name" value="${esc(h.name)}" maxlength="40" placeholder="Office PC"></div>
+    <div class="field"><label for="rh-s${k}">SSH host or alias</label><input class="input mono" id="rh-s${k}" data-rh="${k}" data-f="ssh" value="${esc(h.ssh)}" placeholder="user@192.168.1.20"></div>
+    <div class="field"><label for="rh-o${k}">Screen-off command</label><input class="input mono" id="rh-o${k}" data-rh="${k}" data-f="off" value="${esc(h.off)}"></div>
+    <button class="icon-btn" data-rhdel="${k}" aria-label="Remove ${esc(h.name || `PC ${k + 1}`)}" title="Remove">${icon("trash")}</button></div>`).join("")
+    || `<p class="hint">Add a PC to turn its screens off from the phone. It needs SSH key login from this PC.</p>`;
+}
+
+$("#room-on").addEventListener("change", (e) => { room.enabled = e.target.checked; pushRoom(); renderRoom(); });
+$("#room-add").addEventListener("click", () => { room.hosts.push({ name: "", ssh: "", off: "" }); renderRoom().then(() => $(`#rh-n${room.hosts.length - 1}`)?.focus()); });
+$("#room-more").addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.dataset.keep) room.keep_on = t.checked ? [...room.keep_on, t.dataset.keep] : room.keep_on.filter((id) => id !== t.dataset.keep);
+  else if (t.dataset.rh) room.hosts[+t.dataset.rh][t.dataset.f] = t.value;
+  else return;
+  pushRoom();
+});
+$("#room-more").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-rhdel]");
+  if (!b) return;
+  room.hosts.splice(+b.dataset.rhdel, 1);
+  pushRoom();
+  renderRoom();
+});
+
 // ---------- Open buttons (header and easy view) ----------
 document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-open]");
   if (!t) return;
   if (t.dataset.open === "hotkeys") { hkErr = {}; openDialog($("#hotkeys")); renderHotkeys(); loadPcSound(); }
-  else if (t.dataset.open === "remote") { renderRemote(); openDialog($("#remote")); checkFirewall(); }
+  else if (t.dataset.open === "remote") { renderRemote(); roomMons = null; renderRoom(); openDialog($("#remote")); checkFirewall(); }
 });
 
 // ---------- Network: adapter, discovery, firewall ----------
@@ -679,6 +720,7 @@ function initSettings() {
   initNetwork();
   if (hk.enabled) applyHotkeys();
   if (remote.enabled) setRemote(true);
+  pushRoom();
   eventLoop();
   publishLoop();
   remoteStatusLoop();

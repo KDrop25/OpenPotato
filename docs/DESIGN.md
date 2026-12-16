@@ -83,5 +83,10 @@ keeps the stereo fold-down (front + back) under its ceiling.
 - `remote.rs`: phone remote over HTTP on the LAN (tiny_http). A random 128-bit token travels in
   the QR code and is checked in constant time on every API call; bodies are capped at 64 KB.
   Media and per-app actions run in Rust; mixer actions are forwarded to the UI, which owns the session.
+- `room.rs`: opt-in room controls for the remote. Monitor power (VCP 0xD6 = 4, never 5: hard-off
+  drops the monitor from Windows), brightness (0x10) and input (0x60) through dxva2; system volume
+  through the default endpoint; Bluetooth through the Win32 Bluetooth API (connect/disconnect switch
+  the device's audio/HID services) and WinRT Radios; other PCs through `ssh -o BatchMode=yes <alias> <command>`
+  with the alias checked and the command set on the PC (the phone only sends an index).
 - `discover.rs`: UDP 6990 question/answer between OpenPotato PCs (name, VBAN port).
 - `firewall.rs`: one inbound program rule; adding it raises one UAC prompt.

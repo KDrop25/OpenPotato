@@ -76,7 +76,7 @@ button { font: inherit; color: inherit; }
 .ch .name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch .name small { color: var(--text-3); font-size: 14px; white-space: nowrap; }
 .ch output { font: 14px ui-monospace, Menlo, Consolas, monospace; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.mute { min-width: 72px; min-height: 48px; padding: 0 var(--s3); font-weight: 600; font-size: 15px; border-radius: var(--r-md); border: 1px solid var(--line-strong); background: var(--surface-2); cursor: pointer; }
+.mute, .act { min-width: 72px; min-height: 48px; padding: 0 var(--s3); font-weight: 600; font-size: 15px; border-radius: var(--r-md); border: 1px solid var(--line-strong); background: var(--surface-2); cursor: pointer; }
 .mute[aria-pressed="true"] { background: var(--mute); border-color: var(--mute); color: var(--mute-ink); }
 .lvl { grid-column: 1 / -1; height: 6px; border-radius: 3px; overflow: hidden; background: var(--meter-off); }
 .lvl i { display: block; height: 100%; clip-path: inset(0 calc(100% - var(--l, 0) * 100%) 0 0); background: linear-gradient(to right, var(--ok) 0 76%, var(--warn) 76%); }
@@ -97,6 +97,11 @@ input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius
 .plays { grid-column: 1 / -1; margin: 2px 0 6px; }
 .plays summary { cursor: pointer; font-size: 14px; opacity: .8; padding: 4px 0; }
 .plays .ch { padding-left: 12px; }
+.btns { display: flex; gap: var(--s2); }
+.ch .sub { grid-column: 1 / -1; color: var(--text-3); font-size: 14px; }
+.ch .full { grid-column: 1 / -1; }
+.ch select { min-height: 48px; padding: 0 var(--s3); font: inherit; color: inherit; border-radius: var(--r-md); border: 1px solid var(--line-strong); background: var(--surface-2); }
+.act[data-arm] { background: var(--mute); border-color: var(--mute); color: var(--mute-ink); }
 </style>
 </head>
 <body>
@@ -116,6 +121,21 @@ input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius
   <section aria-labelledby="h-grp" id="sec-grp" hidden><h2 id="h-grp">Groups</h2><div class="card" id="grps"></div></section>
   <section aria-labelledby="h-out" id="sec-out" hidden><h2 id="h-out">Outputs</h2><div class="card" id="outs"></div></section>
   <section aria-labelledby="h-apps"><h2 id="h-apps">Apps</h2><div class="card" id="apps"></div></section>
+  <div id="sec-room" hidden>
+    <section aria-labelledby="h-room"><h2 id="h-room">Room</h2>
+      <p class="banner" id="room-err" role="alert" hidden></p>
+      <div class="card"><div id="rvol"></div>
+        <div class="ch"><div class="name"><strong>Screens</strong></div>
+          <div class="btns"><button class="act" data-screens="off">Screens off</button><button class="act" data-screens="on">Screens on</button></div>
+          <span class="sub" id="scr-sub"></span></div></div>
+      <div class="card" id="mons"></div></section>
+    <section aria-labelledby="h-bt"><h2 id="h-bt">Bluetooth</h2>
+      <div class="card"><div class="ch"><div class="name"><strong>Bluetooth</strong></div>
+        <div class="btns"><button class="act" id="bt-radio" data-radio aria-pressed="false">Turn on</button></div>
+        <span class="sub" id="bt-state"></span></div></div>
+      <div class="card" id="bt"></div></section>
+    <section aria-labelledby="h-hosts" id="sec-hosts" hidden><h2 id="h-hosts">Other PCs</h2><div class="card" id="hosts"></div></section>
+  </div>
 </main>
 <main class="wrap lock" id="locked" hidden>
   <div class="stack"><strong>This link no longer works</strong><p>Open the link from the QR code again. You'll find it in OpenPotato under Phone remote.</p></div>
@@ -180,7 +200,7 @@ async function relayApi(path, body) {
   });
   r.ws.send(unb64(new Uint8Array([...iv, ...ct])));
   const m = await reply;
-  if (m.code >= 300) throw new Error(`HTTP ${m.code}`);
+  if (m.code >= 300) throw new Error(m.body?.error ?? `HTTP ${m.code}`);
   return m.code === 204 ? null : m.body;
 }
 
@@ -192,10 +212,21 @@ async function api(path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   if (r.status === 401) { lock(); throw new Error("unauthorized"); }
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`);
   return r.status === 204 ? null : r.json();
 }
 const act = (a) => api("/api/action", a).catch(() => {});
+let errT;
+function showRoomErr(msg) {
+  const el = $("#room-err");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(errT);
+  errT = setTimeout(() => { el.hidden = true; }, 6000);
+}
+// Room actions can fail for real reasons (422 {error}); slow ones report later through state.error.
+const roomAct = (a) => api("/api/action", a).catch((e) => showRoomErr(e.message));
+let busy = [], lastErr = null;
 
 function lock() {
   locked = true;
@@ -265,6 +296,41 @@ function mediaUpdate(m) {
   }
 }
 
+const BT_KIND = { audio: "Audio", input: "Keyboard or mouse", phone: "Phone", computer: "Computer", wearable: "Wearable", other: "Device" };
+const btRow = (d) => `<div class="ch">
+  <div class="name"><strong>${esc(d.name)}</strong><small>${esc(BT_KIND[d.kind] ?? "Device")}</small></div>
+  <div class="btns"><button class="act" id="${d.key}-c" data-bt="${esc(d.id)}"></button>
+    <button class="act" id="${d.key}-x" data-btrm="${esc(d.id)}" aria-label="Remove ${esc(d.name)}">Remove</button></div>
+  <span class="sub" id="${d.key}-s"></span></div>`;
+const monRow = (m) => `<div class="ch">
+  <div class="name"><strong>${esc(m.name)}</strong>${m.keep ? "<small>Stays on</small>" : ""}</div>
+  ${m.brightness ? `<output id="${m.key}-o"></output>
+  <label class="vh" for="${m.key}-v">${esc(m.name)} brightness</label>
+  <input class="full" type="range" id="${m.key}-v" min="0" max="${m.brightness.max}" step="1" data-mon="${esc(m.id)}">` : ""}
+  ${m.inputs.length > 1 ? `<label class="vh" for="${m.key}-i">${esc(m.name)} input</label>
+  <select class="full" id="${m.key}-i" data-mon="${esc(m.id)}">${m.inputs.map((o) => `<option value="${o.value}">${esc(o.name)}</option>`).join("")}</select>` : ""}</div>`;
+function monUpdate(m) {
+  const v = $(`#${m.key}-v`), i = $(`#${m.key}-i`);
+  if (v) {
+    if (fresh(v.id)) v.value = m.brightness.value;
+    const t = `${Math.round((+v.value / m.brightness.max) * 100)}% brightness`;
+    v.setAttribute("aria-valuetext", t);
+    $(`#${m.key}-o`).textContent = t;
+  }
+  if (i && m.input != null && fresh(i.id) && document.activeElement !== i) i.value = m.input;
+}
+function btUpdate(d) {
+  $(`#${d.key}-s`).textContent = d.connected ? "Connected" : "Not connected";
+  const c = $(`#${d.key}-c`);
+  if (busy.includes(`bt:${d.id}`)) { c.textContent = c.dataset.op === "connect" ? "Connecting…" : "Disconnecting…"; return; }
+  if (!fresh(c.id) && c.textContent) return;
+  c.textContent = d.connected ? "Disconnect" : "Connect";
+  c.dataset.op = d.connected ? "disconnect" : "connect";
+  c.setAttribute("aria-label", `${c.textContent} ${d.name}`);
+}
+const hostRow = (h) => `<div class="ch"><div class="name"><strong>${esc(h.name)}</strong></div>
+  <button class="act" data-host="${h.id}" aria-label="Turn off the screens of ${esc(h.name)}">Screen off</button></div>`;
+
 let mediaItems = [];
 function render(s) {
   const mx = s.mixer;
@@ -291,6 +357,30 @@ function render(s) {
   mediaItems = (s.media ?? []).slice(0, 3).map((m, k) => ({ ...m, key: `m${k}` }));
   list($("#media"), "media", mediaItems, mediaRow, mediaUpdate, "Nothing is playing.");
   list($("#apps"), "apps", (s.apps ?? []).map((a) => ({ ...a, key: `a${a.pid}` })), appRow, appUpdate, "No apps are playing sound.");
+  const rm = s.room;
+  $("#sec-room").hidden = !rm;
+  if (!rm) return;
+  list($("#rvol"), "rvol", rm.volume ? [{ key: "sv", name: "System volume", ...rm.volume }] : [], (c) => row(c, 0, 100, 1, ""),
+    (c) => update(c, Math.round(c.level * 100), (v) => `${v}%`, c.muted, 0), "No sound device found.");
+  const mons = (rm.monitors ?? []).filter((m) => m.brightness || m.inputs.length > 1)
+    .map((m, k) => ({ ...m, key: `mon${k}`, label: `${!!m.brightness} ${m.inputs.map((i) => i.value)}` }));
+  $("#mons").hidden = !mons.length;
+  list($("#mons"), "mons", mons, monRow, monUpdate, "");
+  $("#scr-sub").textContent = `${rm.screens} monitor${rm.screens === 1 ? "" : "s"}${rm.keep_on?.length ? `; keeps ${rm.keep_on.join(", ")} on` : ""}`;
+  busy = rm.busy ?? [];
+  if (rm.error && rm.error !== lastErr) showRoomErr(rm.error);
+  lastErr = rm.error;
+  const radio = $("#bt-radio");
+  radio.hidden = rm.bt_on == null;
+  if (busy.includes("radio")) radio.textContent = "Switching…";
+  else if (!touched.has(radio.id) || Date.now() - touched.get(radio.id) > 4000) {
+    radio.setAttribute("aria-pressed", String(!!rm.bt_on));
+    radio.textContent = rm.bt_on ? "Turn off" : "Turn on";
+  }
+  $("#bt-state").textContent = rm.bt_on == null ? "No Bluetooth radio" : rm.bt_on ? "On" : "Off";
+  list($("#bt"), "bt", (rm.bluetooth ?? []).map((d) => ({ ...d, key: `bt${d.id.replace(/\W/g, "_")}` })), btRow, btUpdate, "No paired Bluetooth devices.");
+  $("#sec-hosts").hidden = !rm.hosts?.length;
+  list($("#hosts"), "hosts", (rm.hosts ?? []).map((h) => ({ ...h, key: `h${h.id}` })), hostRow, () => {}, "");
 }
 
 async function poll() {
@@ -310,6 +400,7 @@ async function poll() {
 
 // ---------- Input ----------
 function target(k) {
+  if (k === "sv") return { sys: true };
   if (k.startsWith("a")) return { app: state?.apps?.find((a) => `a${a.pid}` === k) };
   if (k.startsWith("g")) return { group: k.slice(1) };
   const r = k.match(/^r(\d)-(\d)$/);
@@ -321,16 +412,30 @@ const lastSent = new Map();
 function sendLevel(el, final) {
   const k = el.dataset.k, now = Date.now(), t = target(k);
   touched.set(el.id, now);
-  $(`#${k}-o`).textContent = t.app ? `${el.value}%` : dbText(+el.value);
+  $(`#${k}-o`).textContent = t.app || t.sys ? `${el.value}%` : dbText(+el.value);
   if (!final && now - (lastSent.get(k) ?? 0) < 80) return; // ponytail: plain throttle; the change event sends the final value
   lastSent.set(k, now);
-  if (t.app) act({ type: "app_volume", pid: t.app.pid, volume: +el.value / 100 });
+  if (t.sys) roomAct({ type: "sys_volume", volume: +el.value / 100 });
+  else if (t.app) act({ type: "app_volume", pid: t.app.pid, volume: +el.value / 100 });
   else if (t.group) act({ type: "group", id: t.group, op: "set", db: +el.value });
   else if (t.route) act({ type: "route_gain", i: t.route[0], b: t.route[1], db: +el.value });
   else if (t.kind) act({ type: `${t.kind}_gain`, i: t.i, db: +el.value });
 }
 document.addEventListener("input", (e) => { if (e.target.dataset.k) sendLevel(e.target, false); });
 document.addEventListener("change", (e) => { if (e.target.dataset.k) sendLevel(e.target, true); });
+// Monitors: DDC/CI is slow, so brightness is sent once, when the slider is let go.
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!el.dataset.mon || el.type !== "range") return;
+  touched.set(el.id, Date.now());
+  $(`#${el.id.slice(0, -2)}-o`).textContent = `${Math.round((+el.value / +el.max) * 100)}% brightness`;
+});
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  if (!el.dataset.mon) return;
+  touched.set(el.id, Date.now());
+  roomAct({ type: "monitor", id: el.dataset.mon, [el.type === "range" ? "brightness" : "input"]: +el.value });
+});
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
@@ -343,12 +448,36 @@ document.addEventListener("click", (e) => {
   } else if (b.dataset.media) {
     const m = mediaItems.find((x) => x.key === b.dataset.media);
     if (m) act({ type: "media", id: m.id, cmd: b.dataset.cmd });
+  } else if (b.dataset.screens) {
+    roomAct({ type: "screens", on: b.dataset.screens === "on" });
+  } else if (b.dataset.host) {
+    roomAct({ type: "host", id: +b.dataset.host });
+  } else if (b.hasAttribute("data-radio")) {
+    touched.set(b.id, Date.now());
+    const on = b.getAttribute("aria-pressed") !== "true";
+    b.textContent = on ? "Turning on…" : "Turning off…";
+    roomAct({ type: "bt", op: "radio", on });
+  } else if (b.dataset.bt) {
+    touched.set(b.id, Date.now());
+    b.textContent = b.dataset.op === "connect" ? "Connecting…" : "Disconnecting…";
+    roomAct({ type: "bt", id: b.dataset.bt, op: b.dataset.op });
+  } else if (b.dataset.btrm) {
+    if (!b.hasAttribute("data-arm")) { // first tap arms; a second tap within 3 s removes
+      b.setAttribute("data-arm", "");
+      b.textContent = "Tap again to remove";
+      setTimeout(() => { b.removeAttribute("data-arm"); b.textContent = "Remove"; }, 3000);
+      return;
+    }
+    b.removeAttribute("data-arm");
+    b.textContent = "Removing…";
+    roomAct({ type: "bt", id: b.dataset.btrm, op: "remove" });
   } else if (b.classList.contains("mute")) {
     const on = b.getAttribute("aria-pressed") !== "true";
     b.setAttribute("aria-pressed", String(on));
     touched.set(b.id, Date.now());
     const t = target(b.dataset.k);
-    if (t.app) act({ type: "app_mute", pid: t.app.pid, muted: on });
+    if (t.sys) roomAct({ type: "sys_mute", muted: on });
+    else if (t.app) act({ type: "app_mute", pid: t.app.pid, muted: on });
     else if (t.group) act({ type: "group", id: t.group, op: "mute" });
     else if (t.route) act({ type: "route", i: t.route[0], b: t.route[1], on: !on });
     else if (t.kind) act({ type: `${t.kind}_mute`, i: t.i, on });

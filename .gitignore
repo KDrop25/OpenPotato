@@ -5,3 +5,6 @@ target/
 /dist/
 /tools/driver-test.log
 /docs/driver-test-state.md
+/.serena/
+/.ignore
+/docs/seo/

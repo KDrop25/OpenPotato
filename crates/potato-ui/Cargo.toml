@@ -45,6 +45,9 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Bluetooth",
+    "Win32_Devices_Display",
+    "Win32_Graphics_Gdi",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     "Win32_System_Registry",
@@ -52,6 +55,7 @@ windows = { version = "0.62", features = [
     "Win32_Security_Authorization",
     "Win32_System_Diagnostics_ToolHelp",
     "Media_Control",
+    "Devices_Radios",
     "Foundation",
     "Foundation_Collections",
 ] }

@@ -279,6 +279,15 @@
       <p class="hint">To control this PC from another PC, paste this link there under Settings, Other PCs.</p>
     </div>
     <p class="found">Works on the same Wi-Fi, and anywhere else through OpenPotato's relay, which only passes on encrypted messages.</p>
+    <div class="hk-sec">
+      <label class="switch"><span>Room controls</span><input type="checkbox" role="switch" id="room-on"></label>
+      <p class="hint">Lets the phone switch monitors off (DDC/CI), set the system volume, manage paired Bluetooth devices, and run a screen-off command on other PCs over SSH (key login).</p>
+      <div class="stack" id="room-more" hidden>
+        <div class="stack" role="group" aria-labelledby="room-mons-h"><strong id="room-mons-h">Stays on</strong><div class="stack" id="room-mons"></div></div>
+        <div class="stack" role="group" aria-labelledby="room-hosts-h"><strong id="room-hosts-h">Other PCs</strong><div class="hk-list" id="room-hosts"></div></div>
+        <div class="row"><button class="btn sm" id="room-add"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Add PC</span></button></div>
+      </div>
+    </div>
     <div class="fw-slot"></div>
   </div>
 </dialog>

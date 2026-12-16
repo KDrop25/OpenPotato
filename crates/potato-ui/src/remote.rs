@@ -433,6 +433,7 @@ fn dispatch(
                 "mixer": published.lock().unwrap().clone(),
                 "media": platform::media(),
                 "apps": platform::apps(),
+                "room": platform::room(),
             }),
         ),
         ("POST", "/api/action") => {
@@ -464,7 +465,13 @@ mod platform {
     pub fn apps() -> Value {
         json!(winaudio::apps().unwrap_or_default())
     }
+    pub fn room() -> Value {
+        crate::room::state()
+    }
     pub fn act(a: &Value) -> Option<Result<(), String>> {
+        if let Some(r) = crate::room::act(a) {
+            return Some(r);
+        }
         let pid = || {
             a["pid"]
                 .as_u64()
@@ -493,6 +500,9 @@ mod platform {
     }
     pub fn apps() -> Value {
         json!([])
+    }
+    pub fn room() -> Value {
+        Value::Null
     }
     pub fn act(a: &Value) -> Option<Result<(), String>> {
         matches!(a["type"].as_str()?, "media" | "app_volume" | "app_mute")

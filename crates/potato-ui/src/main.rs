@@ -27,6 +27,8 @@ mod firewall;
 mod media;
 mod pcs;
 mod remote;
+#[cfg(windows)]
+mod room;
 mod update;
 #[cfg(windows)]
 #[allow(non_snake_case)] // COM method names
@@ -410,6 +412,19 @@ fn media_cmd(id: Option<String>, cmd: String) -> Cmd<()> {
     media::command(id.as_deref(), &cmd)
 }
 
+/// Room controls for the phone remote (opt-in): settings from the UI.
+#[cfg(windows)]
+#[tauri::command]
+fn room_config(cfg: room::Config) {
+    room::configure(cfg)
+}
+
+#[cfg(windows)]
+#[tauri::command(async)]
+fn room_monitors() -> Vec<room::Monitor> {
+    room::monitors()
+}
+
 #[cfg(not(windows))]
 #[tauri::command]
 fn unsupported() -> Cmd<()> {
@@ -789,6 +804,10 @@ fn main() {
             update::check_update,
             update::install_update,
             update::update_progress,
+            #[cfg(windows)]
+            room_config,
+            #[cfg(windows)]
+            room_monitors,
             #[cfg(windows)]
             create_cable,
             #[cfg(windows)]

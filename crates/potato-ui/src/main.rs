@@ -36,9 +36,24 @@ mod update;
 #[allow(non_snake_case)] // COM method names
 mod winaudio;
 
+#[derive(Clone, Copy)]
+struct Geometry {
+    width: f64,
+    height: f64,
+    x: f64,
+    y: f64,
+    maximized: bool,
+}
+
 struct App {
     shared: Arc<Shared>,
     engine: Mutex<Option<Engine>>,
+    /// Last session from the UI, so tray audio controls work without a WebView.
+    session: Mutex<Option<Preset>>,
+    geometry: Mutex<Option<Geometry>>,
+    start_minimized: std::sync::atomic::AtomicBool,
+    /// Phone remote or global hotkeys still need their frontend event handler.
+    background_ui: std::sync::atomic::AtomicBool,
     /// Hotkey and remote events for the UI, which polls them.
     events: Arc<remote::Events>,
     /// Mixer state the UI publishes for the phone remote.
@@ -48,14 +63,20 @@ struct App {
     hotkeys: Arc<Mutex<HashMap<u32, String>>>,
     /// Whether this PC answers other OpenPotato PCs' discovery scans.
     discoverable: Arc<std::sync::atomic::AtomicBool>,
-    /// The close button hides the window to the tray (audio keeps running) instead of quitting.
+    /// The close button keeps audio running in the tray instead of quitting.
     close_to_tray: Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// Close button: hide to the tray (default) or quit.
+/// Close button: keep running in the tray (default) or quit.
 #[tauri::command]
 fn set_close_to_tray(app: State<App>, on: bool) {
     app.close_to_tray
+        .store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn set_background_ui(app: State<App>, on: bool) {
+    app.background_ui
         .store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -81,12 +102,71 @@ fn show_main(app: &tauri::AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        return;
+    }
+    let mut builder =
+        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+            .title("OpenPotato")
+            .inner_size(1180.0, 800.0)
+            .min_inner_size(640.0, 520.0);
+    if let Some(g) = *app.state::<App>().geometry.lock().unwrap() {
+        builder = builder.inner_size(g.width, g.height).position(g.x, g.y);
+    }
+    if let Ok(w) = builder.build() {
+        if app
+            .state::<App>()
+            .geometry
+            .lock()
+            .unwrap()
+            .is_some_and(|g| g.maximized)
+        {
+            let _ = w.maximize();
+        }
+        let _ = w.show();
+        let _ = w.set_focus();
     }
 }
 
+/// The first minimized launch initialises audio in the frontend, then closes it to the tray.
+#[tauri::command]
+fn ui_ready(app: tauri::AppHandle, state: State<App>) {
+    use std::sync::atomic::Ordering;
+    use tauri::Manager;
+    if state.start_minimized.swap(false, Ordering::Relaxed)
+        && state.close_to_tray.load(Ordering::Relaxed)
+    {
+        if let Some(w) = app.get_webview_window("main") {
+            if state.background_ui.load(Ordering::Relaxed) {
+                let _ = w.hide();
+            } else {
+                let _ = w.destroy();
+            }
+        }
+    }
+}
+
+fn tray_audio(app: &tauri::AppHandle, restart: bool) {
+    use tauri::Manager;
+    let state = app.state::<App>();
+    let running = state.engine.lock().map(|e| e.is_some()).unwrap_or(false);
+    if running && !restart {
+        let _ = stop(state.clone());
+    } else if running || !restart {
+        let preset = state.session.lock().ok().and_then(|p| p.clone());
+        if let Some(preset) = preset {
+            let _ = start(state.clone(), preset);
+        }
+    }
+    let running = state.engine.lock().map(|e| e.is_some()).unwrap_or(false);
+    if let Ok(mut published) = state.published.lock() {
+        published["running"] = json!(running);
+    };
+}
+
 /// Tray icon: click shows the window; the menu turns audio on/off, restarts it, or quits.
-/// Audio actions go to the UI (it owns the session), like hotkeys do.
+/// With a UI, audio actions go through it as before; without one, Rust handles them directly.
 fn tray(app: &tauri::App, events: Arc<remote::Events>) -> tauri::Result<()> {
+    use tauri::Manager;
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
@@ -108,7 +188,14 @@ fn tray(app: &tauri::App, events: Arc<remote::Events>) -> tauri::Result<()> {
         .on_menu_event(move |app, ev| match ev.id().as_ref() {
             "show" => show_main(app),
             "quit" => app.exit(0),
-            action => events.push(json!({ "kind": "tray", "action": action })),
+            action @ ("toggle" | "restart") => {
+                if app.get_webview_window("main").is_some() {
+                    events.push(json!({ "kind": "tray", "action": action }));
+                } else {
+                    tray_audio(app, action == "restart");
+                }
+            }
+            _ => {}
         })
         .on_tray_icon_event(|t, ev| {
             if let TrayIconEvent::Click {
@@ -142,13 +229,23 @@ fn devices() -> Cmd<DeviceList> {
 #[tauri::command]
 fn set_graph(app: State<App>, graph: Graph) -> Cmd<()> {
     *app.shared.graph.lock().map_err(err)? = graph;
+    if let Some(preset) = app.session.lock().map_err(err)?.as_mut() {
+        preset.graph = graph;
+    }
     Ok(())
+}
+
+/// Keep a backend copy so audio can be controlled while no WebView exists.
+#[tauri::command]
+fn sync_session(app: State<App>, preset: Preset) {
+    *app.session.lock().unwrap() = Some(preset);
 }
 
 /// Start (or restart) the engine with this preset's devices and graph. Devices are looked up
 /// afresh, so a restart also picks up ones plugged in since. Returns what was skipped.
 #[tauri::command]
 fn start(app: State<App>, preset: Preset) -> Cmd<Vec<String>> {
+    *app.session.lock().map_err(err)? = Some(preset.clone());
     *app.shared.graph.lock().map_err(err)? = preset.graph;
     let mut eng = app.engine.lock().map_err(err)?;
     *eng = None; // stop the previous session first
@@ -730,9 +827,8 @@ fn main() {
     let close_to_tray = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let minimized = std::env::args().any(|a| a == "--minimized");
     let tray_events = events.clone();
-    let hide_on_close = close_to_tray.clone();
     let tray_close = close_to_tray.clone();
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         // Opening OpenPotato again (Start menu, autostart) shows the running one.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app)
@@ -745,7 +841,7 @@ fn main() {
                 .inspect_err(|e| eprintln!("no tray icon: {e}"))
                 .is_ok();
             if !has_tray {
-                // Without a tray icon a hidden window could never come back.
+                // Without a tray icon a closed window could never come back.
                 tray_close.store(false, std::sync::atomic::Ordering::Relaxed);
             }
             if !minimized || !has_tray {
@@ -753,11 +849,29 @@ fn main() {
             }
             Ok(())
         })
-        .on_window_event(move |w, ev| {
+        .on_window_event(|w, ev| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
-                if hide_on_close.load(std::sync::atomic::Ordering::Relaxed) {
+                use tauri::Manager;
+                let state = w.app_handle().state::<App>();
+                if state.close_to_tray.load(std::sync::atomic::Ordering::Relaxed)
+                    && state.background_ui.load(std::sync::atomic::Ordering::Relaxed)
+                {
                     api.prevent_close();
                     let _ = w.hide();
+                    return;
+                }
+                if let (Ok(size), Ok(pos), Ok(scale)) =
+                    (w.inner_size(), w.outer_position(), w.scale_factor())
+                {
+                    let size = size.to_logical::<f64>(scale);
+                    let pos = pos.to_logical::<f64>(scale);
+                    *w.app_handle().state::<App>().geometry.lock().unwrap() = Some(Geometry {
+                        width: size.width,
+                        height: size.height,
+                        x: pos.x,
+                        y: pos.y,
+                        maximized: w.is_maximized().unwrap_or(false),
+                    });
                 }
             }
         })
@@ -767,6 +881,10 @@ fn main() {
         .manage(App {
             shared: Arc::new(Shared::new(Graph::default())),
             engine: Mutex::new(None),
+            session: Mutex::new(None),
+            geometry: Mutex::new(None),
+            start_minimized: std::sync::atomic::AtomicBool::new(minimized),
+            background_ui: std::sync::atomic::AtomicBool::new(false),
             events,
             published: Arc::new(Mutex::new(Value::Null)),
             remote: Mutex::new(None),
@@ -777,8 +895,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             devices,
             set_graph,
+            sync_session,
             start,
             stop,
+            ui_ready,
             meters,
             normalize,
             import_voicemeeter,
@@ -801,6 +921,7 @@ fn main() {
             peers,
             set_discoverable,
             set_close_to_tray,
+            set_background_ui,
             set_min_width,
             update::app_version,
             update::check_update,
@@ -853,6 +974,15 @@ fn main() {
             #[cfg(windows)]
             media_cmd,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OpenPotato");
+        .build(tauri::generate_context!())
+        .expect("error while building OpenPotato");
+    app.run(|app, ev| {
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = ev {
+            use std::sync::atomic::Ordering;
+            use tauri::Manager;
+            if code.is_none() && app.state::<App>().close_to_tray.load(Ordering::Relaxed) {
+                api.prevent_exit();
+            }
+        }
+    });
 }

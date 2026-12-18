@@ -200,8 +200,13 @@ function renderHotkeys() {
   if (id) document.getElementById(id)?.focus();
 }
 
+function syncBackgroundUi() {
+  return invoke("set_background_ui", { on: hk.enabled || remote.enabled }).catch(() => {});
+}
+
 async function applyHotkeys() {
   store.set("op.hotkeys", hk);
+  syncBackgroundUi();
   const accels = hk.enabled
     ? [...new Set([...hk.binds.map((b) => b.accel).filter(Boolean), ...(hk.volKeys ? Object.keys(VOL_KEYS) : [])])] : [];
   hkFailed = new Map();
@@ -519,6 +524,7 @@ async function setRemote(on) {
     remoteInfo = OFF;
   }
   store.set("op.remote", remote);
+  syncBackgroundUi();
   renderRemote();
 }
 

@@ -81,10 +81,17 @@ function toast(msg, { kind = "", action, onAction, ms = 5000 } = {}) {
 }
 
 let saveTimer;
+function flushSave() {
+  clearTimeout(saveTimer);
+  if (!preset) return;
+  store.set("op.session", preset);
+  return invoke("sync_session", { preset }).catch(() => {});
+}
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => store.set("op.session", preset), 300);
+  saveTimer = setTimeout(flushSave, 300);
 }
+window.addEventListener("beforeunload", flushSave);
 
 // Live graph updates: at most one call in flight; the latest state wins.
 let pushing = false, pushAgain = false;
@@ -1165,6 +1172,11 @@ async function statusLoop() {
   try {
     const st = await invoke("status");
     $("#my-ip").textContent = st.local_ip ?? "not on a network";
+    if (st.running !== running) {
+      running = st.running;
+      setState(running ? "running" : "stopped", running ? ` / 1000} kHz` : "Stopped");
+      renderNetwork();
+    }
     if (st.running) { drawNet(st.net); persistClaims(st.claims); }
     drawListeners(st);
     if (st.running && st.heard.length && !$("#heard")._list) drawHeard(st.heard);
@@ -1222,9 +1234,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   catch { preset = withDefaults(await invoke("normalize", { preset: {} })); } // a corrupt saved session starts fresh
   try { devices = await invoke("devices"); }
   catch (e) { toast(`Could not list audio devices: ${e}`, { kind: "err" }); }
+  const initialStatus = await invoke("status").catch(() => null);
   invoke("set_close_to_tray", { on: store.get("op.tray", true) }).catch(() => {});
   showView(store.get("op.view", "mixer"));
-  setState("stopped", "Stopped");
+  running = initialStatus?.running ?? false;
+  setState(running ? "running" : "stopped", running ? ` / 1000} kHz` : "Stopped");
   renderAll();
   drawHeard([], "Press Find incoming streams to see what other computers send here.");
   await pushGraph();
@@ -1235,7 +1249,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   initSettings();
   if (!store.get("op.welcomed", false)) openSetup();
   // Audio on at launch (Settings > General), once something is set up to play.
-  else if (store.get("op.autoAudio", true) && (usedStrips().length || usedBuses().length)) start();
+  else if (!running && store.get("op.autoAudio", true) && (usedStrips().length || usedBuses().length)) start();
+  restoreUiState();
+  await syncBackgroundUi();
+  await flushSave();
+  invoke("ui_ready").catch(() => {});
 });
 
 // Route buttons (A1…B3, matrix cells, Plays on chips): hold, right-click or Shift+Enter opens the route's volume.

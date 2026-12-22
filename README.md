@@ -5,6 +5,10 @@ solo/mute/gain, meters, presets, and VBAN audio. Written in Rust with a Tauri UI
 
 See `docs/DESIGN.md` for the architecture and its known limits.
 
+![OpenPotato easy mode: inputs and outputs](site/assets/easy-mode.webp)
+
+![OpenPotato advanced mixer](site/assets/advanced-mixer.webp)
+
 ## Download
 
 - **Windows 10/11 (64-bit):** `OpenPotato-Setup-<version>.exe` on the [releases page](https://github.com/KDrop25/OpenPotato/releases/latest)

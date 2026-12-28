@@ -152,7 +152,8 @@ function setPaneHTML() {
         <label class="switch"><span>Turn audio on when OpenPotato opens</span><input type="checkbox" role="switch" id="set-autoaudio"${store.get("op.autoAudio", true) ? " checked" : ""}></label>
         <p class="hint">OpenPotato starts mixing as soon as it opens (or when Windows starts it), so you don't have to press the power button.</p>
         <label class="switch"><span>Keep running in the tray when I close the window</span><input type="checkbox" role="switch" id="set-tray"${store.get("op.tray", true) ? " checked" : ""}></label>
-        <p class="hint">Audio keeps playing. Click the OpenPotato icon near the clock to open it again, or right-click it to quit.</p></div>
+        <p class="hint">Audio keeps playing. Click the OpenPotato icon near the clock to open it again, or right-click it to quit.</p>
+        <label class="switch"><span>Keep the phone remote on when OpenPotato starts, if it was on when it closed</span><input type="checkbox" role="switch" id="set-remote-keep"${store.get("op.remoteKeep", true) ? " checked" : ""}></label></div>
       ${pcSound.auto === null ? "" : `<div class="set-card"><label class="switch"><span>Start OpenPotato when I sign in</span><input type="checkbox" role="switch" id="set-auto"${pcSound.auto ? " checked" : ""}></label>
         <p class="hint">Starts quietly in the tray. While OpenPotato is your PC's sound device, PC sound only plays while it runs.</p></div>`}
       ${updHTML()}`;
@@ -250,6 +251,9 @@ hkBody.addEventListener("change", (e) => {
   } else if (t.id === "set-tray") {
     store.set("op.tray", t.checked);
     invoke("set_close_to_tray", { on: t.checked }).catch(() => {});
+    return;
+  } else if (t.id === "set-remote-keep") {
+    store.set("op.remoteKeep", t.checked);
     return;
   } else if (t.id === "set-rate") {
     preset.sample_rate = +t.value;
@@ -729,7 +733,8 @@ async function initNetwork() {
 function initSettings() {
   initNetwork();
   if (hk.enabled) applyHotkeys();
-  if (remote.enabled) setRemote(true);
+  // remote.enabled is saved on every change, so it is the state from the last run.
+  if (remote.enabled && store.get("op.remoteKeep", true)) setRemote(true);
   pushRoom();
   eventLoop();
   publishLoop();

@@ -4,9 +4,11 @@ use crate::room::{bt_radio, e, enabled};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     sync::{
-        atomic::{AtomicBool, Ordering::SeqCst},
-        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
+        mpsc::{self, Sender},
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -36,8 +38,22 @@ const CONFIRM: u32 = DevicePairingKinds::ConfirmOnly.0
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static FOUND: Mutex<Vec<Found>> = Mutex::new(Vec::new());
 static PAIRING: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// Ids being looked up right now (watchers fire Updated many times per device).
-static RESOLVING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Device id -> when it was last queued or given up on, for the current scan (watchers fire many events per device).
+static CHECKED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+/// Names of the paired devices, read once when a scan starts. Paired devices are never listed.
+static PAIRED_NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Bumped when a scan stops: the resolver drops jobs queued by an earlier scan.
+static GEN: AtomicU64 = AtomicU64::new(0);
+static RESOLVER: OnceLock<Sender<Job>> = OnceLock::new();
+/// A device for the resolver thread to look up.
+struct Job {
+    gen: u64,
+    id: String,
+    le: bool,
+    hint: Option<&'static str>,
+}
+/// A device that could not be listed is tried again only after this long.
+const RECHECK: Duration = Duration::from_secs(5);
 static ERROR: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
 #[derive(Serialize, Clone)]
@@ -100,6 +116,7 @@ fn scan() {
     FOUND.lock().unwrap().clear();
     std::thread::spawn(|| {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        *PAIRED_NAMES.lock().unwrap() = crate::room::bluetooth().into_iter().map(|d| d.name).collect();
         match watchers() {
             Ok(ws) => {
                 std::thread::sleep(SCAN_FOR);
@@ -109,6 +126,9 @@ fn scan() {
             }
             Err(err) => set_error(format!("Bluetooth scan failed ({})", e(err))),
         }
+        // Nothing from this scan may carry into the next one.
+        GEN.fetch_add(1, SeqCst);
+        CHECKED.lock().unwrap().clear();
         RUNNING.store(false, SeqCst);
     });
 }
@@ -155,7 +175,8 @@ fn watch(selector: &HSTRING, le: bool) -> windows::core::Result<DeviceWatcher> {
     Ok(w)
 }
 
-/// Resolves a device off the watcher's thread. Its name can arrive late, so Updated retries until it has one.
+/// Queues a device for the resolver. Its name can arrive late, so Updated queues it again
+/// once RECHECK has passed since the last try.
 fn seen(id: &HSTRING, le: bool, hint: Option<&'static str>) {
     let id = id.to_string();
     {
@@ -170,39 +191,60 @@ fn seen(id: &HSTRING, le: bool, hint: Option<&'static str>) {
             return;
         }
     }
-    {
-        let mut busy = RESOLVING.lock().unwrap();
-        if busy.contains(&id) {
-            return;
-        }
-        busy.push(id.clone());
+    if !should_check(&mut CHECKED.lock().unwrap(), &id, Instant::now()) {
+        return;
     }
-    std::thread::spawn(move || {
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let _ = resolve(&id, le, hint);
-        RESOLVING.lock().unwrap().retain(|r| *r != id);
-    });
+    let _ = resolver().send(Job { gen: GEN.load(SeqCst), id, le, hint });
 }
 
-fn resolve(id: &str, le: bool, hint: Option<&'static str>) -> windows::core::Result<()> {
+/// True when `id` may be queued now. Records the time, so the next try waits RECHECK.
+fn should_check(checked: &mut BTreeMap<String, Instant>, id: &str, now: Instant) -> bool {
+    if checked.get(id).is_some_and(|t| now.duration_since(*t) < RECHECK) {
+        return false;
+    }
+    checked.insert(id.to_string(), now);
+    true
+}
+
+/// The one resolver thread. Started on first use and kept alive after that.
+fn resolver() -> &'static Sender<Job> {
+    RESOLVER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            for job in rx {
+                if job.gen != GEN.load(SeqCst) {
+                    continue; // queued by a scan that has stopped
+                }
+                if !matches!(resolve(&job.id, job.le, job.hint), Ok(true)) {
+                    CHECKED.lock().unwrap().insert(job.id, Instant::now());
+                }
+            }
+        });
+        tx
+    })
+}
+
+/// Ok(true) when the device was listed. Ok(false) or Err when it gave up: no name yet, paired, or a duplicate.
+fn resolve(id: &str, le: bool, hint: Option<&'static str>) -> windows::core::Result<bool> {
     let hid = HSTRING::from(id);
     let name = DeviceInformation::CreateFromIdAsync(&hid)?.join()?.Name()?.to_string();
     if name.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     // A device paired over classic Bluetooth also shows up unpaired under its BLE identity; skip it,
     // and list a name once (classic and BLE ids of one device).
-    if crate::room::bluetooth().iter().any(|d| d.name == name) {
-        return Ok(());
+    if PAIRED_NAMES.lock().unwrap().contains(&name) {
+        return Ok(false);
     }
     let kind = hint.filter(|k| *k != "other").or_else(|| kind_of(&hid, le).ok()).unwrap_or("other");
     let mut found = FOUND.lock().unwrap();
     if found.iter().any(|d| d.name == name && d.id != id) {
-        return Ok(());
+        return Ok(false);
     }
     found.retain(|d| d.id != id);
     found.push(Found { id: id.into(), name, kind });
-    Ok(())
+    Ok(true)
 }
 
 fn kind_of(id: &HSTRING, le: bool) -> windows::core::Result<&'static str> {
@@ -313,6 +355,15 @@ mod tests {
     #[test]
     fn pairs_only_devices_the_scan_found() {
         assert!(pair("BluetoothLE#BluetoothLE00:11:22:33:44:55-66:77:88:99:aa:bb".into()).is_err());
+    }
+
+    #[test]
+    fn a_device_is_rechecked_only_after_five_seconds() {
+        let mut checked = BTreeMap::new();
+        let t0 = Instant::now();
+        assert!(should_check(&mut checked, "dev", t0));
+        assert!(!should_check(&mut checked, "dev", t0 + Duration::from_secs(4)));
+        assert!(should_check(&mut checked, "dev", t0 + RECHECK));
     }
 
     #[test]
